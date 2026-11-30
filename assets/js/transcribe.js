@@ -128,18 +128,26 @@ export async function transcribeAudio(input, onProgress = () => {}, opts = {}) {
   return { duration: out.duration, backend: out.backend, out, notes: await notesFrom(out, opts.level || 'mid', opts) };
 }
 
-// beat length (seconds) from the onsets: autocorrelation of an onset train, 60–180 BPM
+// beat length (seconds) from the onsets: autocorrelation of an onset train, 60–180 BPM. The densest steady pulse
+// scores best — in a ballad that is its eighth notes, so 86 BPM read as 171. When the best beat is under 0.45 s
+// and twice it scores at least half as well, the slower one is the beat (on 24 generated covers with a known tempo:
+// 12 → 21 right, none read double any more).
 function beatOf(times) {
   if (times.length < 8) return 0.5;
   const BIN = 0.01, end = times[times.length - 1] + 1, n = Math.ceil(end / BIN), x = new Float32Array(n);
   times.forEach(t => { const i = Math.round(t / BIN); for (let j = -2; j <= 2; j++) if (i + j >= 0 && i + j < n) x[i + j] += Math.exp(-(j * j) / 2); });
   let best = 50, bestR = -1;
+  const R = [];
   for (let lag = 33; lag <= 100; lag++) {   // 0.33 s … 1.0 s
     let r = 0;
     for (let i = 0; i + lag < n; i++) r += x[i] * x[i + lag];
     for (let i = 0; i + 2 * lag < n; i++) r += 0.5 * x[i] * x[i + 2 * lag];   // a beat also lines up two beats on
-    r /= Math.sqrt(lag);
+    r /= Math.sqrt(lag); R[lag] = r;
     if (r > bestR) { bestR = r; best = lag; }
+  }
+  if (best < 45) {
+    let slow = 0; for (let lag = 2 * best - 3; lag <= Math.min(100, 2 * best + 3); lag++) if (R[lag] > (R[slow] ?? -1)) slow = lag;
+    if (slow && R[slow] >= 0.5 * bestR) best = slow;
   }
   return best * BIN;
 }
@@ -281,7 +289,7 @@ function underKey(m, natural, ceiling, bass) {
 // instrument's pace (`ring`: seconds to fall 20 dB, the music page's measure of its recordings), and a low note
 // counts more (under E3 it masks more). So the same song keeps more of its accompaniment on a glockenspiel than
 // on a violin. `instrument` = { ring, base } (base = the instrument's lowest key, MIDI); a piano when not given.
-export const ARRANGE = { budget: { 1: 3, 2: 2.2 }, beats: { 1: 1, 2: 2 }, ring: 0.66, bass: 3, bassRoom: 1, withTune: 1.3 };
+export const ARRANGE = { budget: { 1: 3, 2: 2.2 }, beats: { 1: 1, 2: 2 }, ring: 0.66, bass: 3, bassRoom: 1, withTune: 1.3, repeat: 1 };
 function arrange(items, level, inst = {}) {
   const tune = items.filter(it => it.pr === 0), rest = items.filter(it => it.pr > 0);
   if (!rest.length) return items;
@@ -298,18 +306,26 @@ function arrange(items, level, inst = {}) {
   const tuneT = tune.map(it => it.t);
   const withTune = t => { let lo = 0, hi = tuneT.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (tuneT[mid] < t - 0.07) lo = mid + 1; else hi = mid; } return lo < tuneT.length && tuneT[lo] <= t + 0.07; };
   // a fast beat (under 0.45 s) counts in pairs, so 適中 never takes more than about two moments a second
-  const unit = (ARRANGE.beats[level] || 1) * (P < 0.45 ? 2 : 1), best = new Map();
+  const unit = (ARRANGE.beats[level] || 1) * (P < 0.45 ? 2 : 1), slots = new Map();
   moments.forEach(m => {
     m.score = strength(m.t) * (withTune(m.t) ? ARRANGE.withTune : 1) * m.items.reduce((a, it) => a + (it.pr === 1 ? ARRANGE.bass : 1) * (it.n.amp ?? 0.5), 0);
     const slot = Math.floor(beat(m.t) / unit + 0.15 / unit);   // a note a little early counts with its beat
-    const b = best.get(slot); if (!b || m.score > b.score) best.set(slot, m);
+    if (!slots.has(slot)) slots.set(slot, []); slots.get(slot).push(m);
   });
   // what is ringing: each note's level by then, fading with the instrument's ring (−20 dB at `ring` s)
   const tau = (inst.ring || ARRANGE.ring) / Math.LN10, lift = (inst.base ?? 60) - 60;
   const heavy = x => 1 + Math.max(0, (52 - (x + lift)) / 12);
   const on = tune.slice(), budget = ARRANGE.budget[level] || ARRANGE.budget[1];
   const load = t => on.reduce((a, it) => (it.t <= t + 0.07 && it.t > t - 6 * tau ? a + heavy(it.x) * Math.exp(-Math.max(0, t - it.t) / tau) : a), 0);
-  [...best.values()].sort((a, b) => a.t - b.t).forEach(m => m.items.forEach(it => { if (load(it.t) + heavy(it.x) <= budget + (it.pr === 1 ? ARRANGE.bassRoom : 0)) on.push(it); }));
+  // slot by slot: the best moment that isn't only the key(s) the accompaniment struck under a second ago (in Sky's
+  // two octaves a root and its octave are one key, so a thinned broken chord would tap one key over and over)
+  let last = [], lastT = -Infinity;
+  [...slots.keys()].sort((a, b) => a - b).forEach(s => {
+    const m = slots.get(s).filter(c => !(c.t - lastT < ARRANGE.repeat && c.items.every(it => last.includes(it.x)))).sort((a, b) => b.score - a.score)[0];
+    if (!m) return;
+    const took = m.items.filter(it => load(it.t) + heavy(it.x) <= budget + (it.pr === 1 ? ARRANGE.bassRoom : 0) && on.push(it));
+    if (took.length) { last = took.map(it => it.x); lastT = m.t; }
+  });
   return on;
 }
 
