@@ -281,8 +281,8 @@ body[data-page="music"] main { z-index: 2; } /* keep bottom sheets above the foo
   -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain;
   -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
 }
-.mu-inst.is-gold .mu-inst-ico { background: linear-gradient(160deg, #ffe7a8, #d9a441 55%, #a8741f); }
 .mu-inst b { max-width: 100%; font-size: 14px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.mu-inst b small { display: block; font-size: 11px; font-weight: 500; color: var(--ink-soft); white-space: nowrap; }
 .mu-inst .mono { max-width: 100%; font-size: 9px; letter-spacing: .08em; color: var(--muted); text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mu-inst-meta { margin-top: 2px; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
 .mu-inst[aria-pressed="true"] {
