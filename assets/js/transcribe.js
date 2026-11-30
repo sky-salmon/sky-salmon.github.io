@@ -290,10 +290,29 @@ function underKey(m, natural, ceiling, bass) {
 // instrument's pace (`ring`: seconds to fall 20 dB, the music page's measure of its recordings), and a low note
 // counts more (under E3 it masks more). So the same song keeps more of its accompaniment on a glockenspiel than
 // on a violin. `instrument` = { ring, base } (base = the instrument's lowest key, MIDI); a piano when not given.
-export const ARRANGE = { budget: { 1: 3, 2: 2.2 }, beats: { 1: 0.5, 2: 1 }, ring: 0.66, bass: 3, bassRoom: 1, withTune: 1.3, repeat: 1 };
+export const ARRANGE = { budget: { 1: 3, 2: 2.2 }, beats: { 1: 0.5, 2: 1 }, ring: 0.66, bass: 3, bassRoom: 1, withTune: 1.3, repeat: 1, line: 1, busy: 4 };
 function arrange(items, level, inst = {}) {
-  const tune = items.filter(it => it.pr === 0), rest = items.filter(it => it.pr > 0);
-  if (!rest.length) return items;
+  const tune = items.filter(it => it.pr === 0);
+  // notes inside the tune's own run — a fast figure that dips under it and comes back (E5 A4 G4 A4 E5) — are its line,
+  // not accompaniment, though the tune finder keeps only the top: struck between two tune notes under a second
+  // apart, at most a sixth under both, in the right hand's register (from C4), and moving by step (two semitones at
+  // most) to the note before or after it in the run — a filler that leaps between tune notes (F5 A♭4 E♭5) is not.
+  // They stay, like the tune.
+  const inLine = it => {
+    const m = it.n.midi; if (m < 60) return false;
+    let j = 0; while (j < tune.length && tune[j].t <= it.t + 0.07) j++;
+    const a = tune[j - 1], b = tune[j];
+    return !!(a && b && it.t - a.t > 0.07 && b.t - a.t <= ARRANGE.line && m >= Math.min(a.n.midi, b.n.midi) - 9);
+  };
+  const cand = items.filter(it => it.pr > 0 && inLine(it)), run = tune.concat(cand).sort((a, b) => a.t - b.t);
+  const line = cand.filter(it => {
+    const i = run.indexOf(it); let p = i - 1, q = i + 1;
+    while (p >= 0 && it.t - run[p].t <= 0.07) p--;
+    while (q < run.length && run[q].t - it.t <= 0.07) q++;
+    return [run[p], run[q]].some(o => o && Math.abs(o.n.midi - it.n.midi) <= 2);
+  });
+  const rest = items.filter(it => it.pr > 0 && !line.includes(it));
+  if (!rest.length) return tune.concat(line);
   // the beat: its length from all the onsets, where it falls from the tune and the bass (weighted by how firmly
   // they are struck): the circular mean of their positions within a beat
   const P = beatOf(items.map(it => it.t)), w0 = 2 * Math.PI / P;
@@ -308,20 +327,25 @@ function arrange(items, level, inst = {}) {
   const withTune = t => { let lo = 0, hi = tuneT.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (tuneT[mid] < t - 0.07) lo = mid + 1; else hi = mid; } return lo < tuneT.length && tuneT[lo] <= t + 0.07; };
   // a fast beat (under 0.45 s) counts in pairs, so 精簡 never takes more than about two moments a second
   const unit = (ARRANGE.beats[level] || 1) * (P < 0.45 ? 2 : 1), slots = new Map();
+  const restT = rest.map(it => it.t);
+  const paceAt = t => { let n = 0; for (const x of restT) if (x >= t - 2 && x <= t + 2) n++; return n / 4; };
   moments.forEach(m => {
     m.score = strength(m.t) * (withTune(m.t) ? ARRANGE.withTune : 1) * m.items.reduce((a, it) => a + (it.pr === 1 ? ARRANGE.bass : 1) * (it.n.amp ?? 0.5), 0);
-    const slot = Math.floor(beat(m.t) / unit + 0.15 / unit);   // a note a little early counts with its beat
+    // where the accompaniment itself runs faster than `busy` notes a second (±2 s), the slots are twice as long: a
+    // sixteenth-note filler is thinned to one moment a beat at 適中, an eighth-note loop at an easy pace stays whole
+    const u = unit * (paceAt(m.t) > ARRANGE.busy ? 2 : 1);
+    const slot = (u > unit ? 'b' : 'c') + Math.floor(beat(m.t) / u + 0.15 / u);   // a note a little early counts with its beat
     if (!slots.has(slot)) slots.set(slot, []); slots.get(slot).push(m);
   });
   // what is ringing: each note's level by then, fading with the instrument's ring (−20 dB at `ring` s)
   const tau = (inst.ring || ARRANGE.ring) / Math.LN10, lift = (inst.base ?? 60) - 60;
   const heavy = x => 1 + Math.max(0, (52 - (x + lift)) / 12);
-  const on = tune.slice(), budget = ARRANGE.budget[level] || ARRANGE.budget[1];
+  const on = tune.concat(line), budget = ARRANGE.budget[level] || ARRANGE.budget[1];
   const load = t => on.reduce((a, it) => (it.t <= t + 0.07 && it.t > t - 6 * tau ? a + heavy(it.x) * Math.exp(-Math.max(0, t - it.t) / tau) : a), 0);
   // slot by slot: the best moment that isn't only the key(s) the accompaniment struck under a second ago (in Sky's
   // two octaves a root and its octave are one key, so a thinned broken chord would tap one key over and over)
   let last = [], lastT = -Infinity;
-  [...slots.keys()].sort((a, b) => a - b).forEach(s => {
+  [...slots.keys()].sort((a, b) => slots.get(a)[0].t - slots.get(b)[0].t).forEach(s => {
     const m = slots.get(s).filter(c => !(c.t - lastT < ARRANGE.repeat && c.items.every(it => last.includes(it.x)))).sort((a, b) => b.score - a.score)[0];
     if (!m) return;
     const took = m.items.filter(it => load(it.t) + heavy(it.x) <= budget + (it.pr === 1 ? ARRANGE.bassRoom : 0) && on.push(it));
