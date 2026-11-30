@@ -1,5 +1,5 @@
 /* 樂譜練習 — 15-key practice stage.
- * Web Audio synthesis (no samples), mouse / multi-touch / keyboard input, song library with
+ * The game's own instrument recordings (assets/js/music-instruments.js), mouse / multi-touch / keyboard input, song library with
  * community-JSON import & export, playback with cue rings, practice mode and a recorder. */
 (function () {
   'use strict';
@@ -46,27 +46,18 @@
   };
 
   const ICON = {
-    piano: '<svg viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="11" width="30" height="19" rx="3"/><path d="M12.5 11v19M20 11v19M27.5 11v19"/><rect class="is-fill" x="10.6" y="11" width="3.8" height="10" rx="1"/><rect class="is-fill" x="18.1" y="11" width="3.8" height="10" rx="1"/><rect class="is-fill" x="25.6" y="11" width="3.8" height="10" rx="1"/></svg>',
-    harp: '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M10 34V8.5"/><path d="M10 8.5c4.5-2.6 8.5 1.6 13 .4 3.6-1 6-3.4 8.4-4.4"/><path d="M7.5 34h6"/><path d="M10 33.5 31.4 4.6"/><path d="M14 7.6v20.5M18 8.6v14.1M22 8.9v8.4M26 7.7v4.2"/></svg>',
-    musicbox: '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M6 18h28v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z"/><path d="M6 18l3.5-8h21L34 18"/><path d="M34 24.5h3.5v-4"/><path d="M12 22v5M15 22v6.5M18 22v4M21 22v6.5M24 22v5M27 22v4"/></svg>',
-    flute: '<svg viewBox="0 0 40 40" aria-hidden="true"><g transform="rotate(-38 20 20)"><rect x="2.5" y="17.6" width="35" height="4.8" rx="2.4"/><circle class="is-fill" cx="9" cy="20" r="1.2"/><circle class="is-fill" cx="17" cy="20" r=".9"/><circle class="is-fill" cx="21.5" cy="20" r=".9"/><circle class="is-fill" cx="26" cy="20" r=".9"/><circle class="is-fill" cx="30.5" cy="20" r=".9"/></g><path d="M27.5 31c1.6 0 2.4 1 3.6 1s2-1 3.4-1M24.5 35c1.6 0 2.4 1 3.6 1s2-1 3.4-1"/></svg>',
-    bell: '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5v3"/><path d="M20 8c-6.2 0-9.4 4.6-9.4 10.6v6.2L7.5 29h25l-3.1-4.2v-6.2C29.4 12.6 26.2 8 20 8z"/><path d="M17 29a3 3 0 0 0 6 0"/><path d="M33 9.5c1.4 1.4 2.2 3.2 2.2 5.2M7 9.5c-1.4 1.4-2.2 3.2-2.2 5.2"/></svg>',
-    guitar: '<svg viewBox="0 0 40 40" aria-hidden="true"><g transform="rotate(42 20 20)"><path d="M20 38.5c-5.2 0-7.6-3-7.6-6.2 0-2.1 1.2-3.5 2.4-4.5-1-1-1.6-2.3-1.6-3.7 0-3 2.8-5.1 6.8-5.1s6.8 2.1 6.8 5.1c0 1.4-.6 2.7-1.6 3.7 1.2 1 2.4 2.4 2.4 4.5 0 3.2-2.4 6.2-7.6 6.2z"/><circle cx="20" cy="29.5" r="2.2"/><path d="M19 19.2V6M21 19.2V6"/><rect x="17.8" y="1.6" width="4.4" height="4.4" rx="1"/><path d="M17.5 35.2h5"/></g></svg>',
     play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="is-fill" d="M8 5.8v12.4l10-6.2z"/></svg>',
     practice: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/></svg>',
     export: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></svg>',
     trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l.8 12h8.4L17 7"/></svg>'
   };
 
-  const INSTRUMENTS = [
-    { id: 'piano', name: '鋼琴', en: 'Piano', note: '圓潤的琴槌聲' },
-    { id: 'harp', name: '豎琴', en: 'Harp', note: '撥弦，像月光灑落' },
-    { id: 'musicbox', name: '音樂盒', en: 'Music Box', note: '小小的金屬梳片' },
-    { id: 'flute', name: '長笛', en: 'Flute', note: '按住就會一直吹' },
-    { id: 'bell', name: '鐘', en: 'Bell', note: '餘音繚繞的鐘聲' },
-    { id: 'guitar', name: '吉他', en: 'Guitar', note: '低八度的溫柔撥弦' }
-  ];
+  // One entry per instrument sound in the game, with the game's own key → recording table (generated file).
+  const INSTRUMENTS = (window.SKY_INSTRUMENTS || []).filter(i => i && i.id);
+  if (!INSTRUMENTS.length) INSTRUMENTS.push({ id: 'piano', game: 'Piano', name: '鋼琴', group: 'melody', kind: 'keys', base: 60, keys: [], rec: {}, gain: 1 });
   const INST_BY_ID = Object.fromEntries(INSTRUMENTS.map(i => [i.id, i]));
+  const INST_GROUPS = [['melody', '旋律', 'Melody'], ['bass', '低音', 'Bass'], ['wind', '管樂', 'Wind'], ['drums', '打擊', 'Drums']];
+  const OLD_INSTRUMENT = { musicbox: 'glock', bell: 'bell1' };   // timbres of the old synthesiser → closest game instrument
 
   // ── settings ────────────────────────────────────────────────────────────
   const reduceMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -76,7 +67,8 @@
   function sanitizeSettings(raw) {
     const s = Object.assign({}, DEFAULTS);
     if (!raw || typeof raw !== 'object') return s;
-    if (INST_BY_ID[raw.instrument]) s.instrument = raw.instrument;
+    const inst = OLD_INSTRUMENT[raw.instrument] || raw.instrument;
+    if (INST_BY_ID[inst]) s.instrument = inst;
     if (['none', 'keys', 'notes', 'numbers'].includes(raw.labels)) s.labels = raw.labels;
     if (LAYOUTS[raw.layout]) s.layout = raw.layout;
     if (Number.isFinite(raw.volume)) s.volume = clamp(Math.round(raw.volume), 0, 100);
@@ -100,9 +92,9 @@
     // (crackles, then the browser may reload the tab) long before a desktop's does.
     const PHONE = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || (navigator.deviceMemory || 8) <= 4;
     const MAX_VOICES = PHONE ? 24 : 40;
-    const ksCache = new Map();
 
-    function ensure() {
+    // quiet: make the context (to decode files) without asking to start it — that needs a tap first
+    function ensure(quiet) {
       if (!ctx) {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
@@ -118,7 +110,7 @@
         master.connect(comp); comp.connect(ctx.destination);
         applyMix(true);
       }
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (ctx.state === 'suspended' && !quiet) ctx.resume().catch(() => {});
       return ctx;
     }
 
@@ -180,159 +172,93 @@
       param.setTargetAtTime(0, t + attack, tau);
     }
 
-    // Karplus–Strong plucked string, rendered once per key into a buffer (then pitch-corrected).
-    const KS = {
-      harp: { seconds: 3.2, t60: 3.3, smooth: 3, pick: 0 },
-      guitar: { seconds: 2.5, t60: 2.0, smooth: 1, pick: 0.17 }
-    };
-    function ksBuffer(kind, k, f) {
-      const id = kind + k;
-      if (ksCache.has(id)) return ksCache.get(id);
-      const P = KS[kind], sr = ctx.sampleRate;
-      const N = Math.max(4, Math.round(sr / f + 0.5));
-      const f0 = sr / (N - 0.5);
-      const len = Math.floor(sr * P.seconds);
-      const buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
-      let ring = new Float32Array(N), seed = (k + 1) * 2654435761 + kind.length * 97; // seeded: same tone every session
-      const rand = () => { seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x ^= x + Math.imul(x ^ (x >>> 7), 61 | x); return ((x ^ (x >>> 14)) >>> 0) / 2147483648 - 1; };
-      for (let i = 0; i < N; i++) ring[i] = rand();
-      if (P.pick) { // pluck position: comb out some harmonics
-        const m = Math.max(1, Math.round(N * P.pick)), out = new Float32Array(N);
-        for (let i = 0; i < N; i++) out[i] = ring[i] - ring[(i - m + N) % N];
-        ring = out;
+    // ── the game's recordings ──────────────────────────────────────────────
+    // Each instrument's files are fetched when it is chosen and decoded once. A file may start with a few
+    // milliseconds of encoder padding: playback starts at the first audible sample.
+    const banks = new Map();   // id → { state: 'loading' | 'ready' | 'failed', bufs: Map(file → { buf, at }), wait }
+    const AUDIO_DIR = 'assets/audio/instruments/';
+    function decode(ab) {
+      return new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); });
+    }
+    function onset(buf) {
+      const d = buf.getChannelData(0), n = Math.min(d.length, Math.floor(buf.sampleRate * 0.25));
+      for (let i = 0; i < n; i++) if (d[i] > 0.004 || d[i] < -0.004) return Math.max(0, i - 8) / buf.sampleRate;
+      return 0;
+    }
+    function load(id) {
+      const inst = INST_BY_ID[id];
+      if (!inst) return Promise.resolve(null);
+      let b = banks.get(id);
+      if (b) return b.wait;
+      b = { state: 'loading', bufs: new Map() };
+      banks.set(id, b);
+      const files = Object.keys(inst.rec || {});
+      b.wait = Promise.all(files.map(f => {
+        // another instrument may already hold this recording (the piano's top octave is the season piano's)
+        for (const o of banks.values()) if (o.bufs.has(f)) { b.bufs.set(f, o.bufs.get(f)); return null; }
+        return fetch(AUDIO_DIR + f + '.mp3').then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.arrayBuffer(); })
+          .then(ab => (ensure(true) ? decode(ab) : Promise.reject(new Error('no audio'))))
+          .then(buf => { b.bufs.set(f, { buf, at: onset(buf) }); });
+      })).then(() => { b.state = 'ready'; return b; }, e => { b.state = 'failed'; banks.delete(id); throw e; });
+      return b.wait;
+    }
+    const bankOf = id => { const b = banks.get(id); return b && b.state === 'ready' ? b : null; };
+
+    // Plays the recordings the game uses for key k, shifted the way its table says.
+    function sampled(v, inst, bank, k) {
+      const t = v.t;
+      let layers;
+      if (inst.kind === 'pads') {
+        const pad = inst.pads[k % inst.pads.length];
+        layers = [[pad[Math.floor(Math.random() * pad.length)], 0]];
+      } else layers = inst.keys[k] || [];
+      let end = t;
+      for (const [f, shift] of layers) {
+        const s = bank.bufs.get(f);
+        if (!s) continue;
+        const src = ctx.createBufferSource(), g = amp((inst.gain || 1) * ((inst.rec && inst.rec[f]) || 1));
+        src.buffer = s.buf;
+        const rate = Math.pow(2, shift / 12);
+        src.playbackRate.value = rate;
+        src.connect(g); g.connect(v.vca);
+        v.srcs.push(src); v.offsets.set(src, s.at);
+        end = Math.max(end, t + (s.buf.duration - s.at) / rate);
       }
-      for (let s = 0; s < P.smooth; s++) { let prev = ring[N - 1]; for (let i = 0; i < N; i++) { const c = ring[i]; ring[i] = (c + prev) * 0.5; prev = c; } }
-      let mean = 0; for (let i = 0; i < N; i++) mean += ring[i]; mean /= N;
-      for (let i = 0; i < N; i++) ring[i] -= mean;
-      const t60 = P.t60 * (1 - (k / 14) * 0.45);
-      const damp = Math.pow(0.001, 1 / (f0 * t60));
-      let idx = 0, peak = 1e-6, energy = 0;
-      const w0 = Math.floor(sr * 0.02), w1 = Math.floor(sr * 0.25);
-      for (let i = 0; i < len; i++) {
-        const a = ring[idx], nx = idx + 1 === N ? 0 : idx + 1;
-        d[i] = a;
-        const abs = a < 0 ? -a : a; if (abs > peak) peak = abs;
-        if (i >= w0 && i < w1) energy += a * a;
-        ring[idx] = damp * 0.5 * (a + ring[nx]);
-        idx = nx;
-      }
-      // level by the body of the note (not the noisy attack), but never clip
-      const g = Math.min(0.3 / Math.sqrt(energy / (w1 - w0) + 1e-9), 0.95 / peak);
-      for (let i = 0; i < len; i++) d[i] *= g;
-      const res = { buf, f0 };
-      ksCache.set(id, res);
-      return res;
+      v.end = end;
+      return v.srcs.length > 0;
     }
 
-    // ── timbres: each one wires sources into v.vca and sets v.end (or v.release for sustained) ──
-    const SYNTH = {
-      piano(v, f, k) {
-        const t = v.t, body = amp(0), lp = filter('lowpass', 1000, 0.6);
-        lp.frequency.setValueAtTime(Math.min(f * 8, 12000), t);
-        lp.frequency.setTargetAtTime(Math.max(f * 2.6, 900), t + 0.005, 0.38);
-        lp.connect(body); body.connect(v.vca);
-        const o1 = osc('triangle', f), o2 = osc('sawtooth', f), o3 = osc('sine', f * 2);
-        o2.detune.value = 5;
-        const g2 = amp(0.15), g3 = amp(0);
-        env(g3.gain, t, 0.22, 0.003, 0.2);
-        o1.connect(lp); o2.connect(g2); g2.connect(lp); o3.connect(g3); g3.connect(lp);
-        const decay = 0.42 + ((14 - k) / 14) * 0.55;
-        env(body.gain, t, 0.34, 0.004, decay);
-        const nz = noiseSrc(), bp = filter('bandpass', Math.min(f * 5, 7000), 1.1), gn = amp(0);
-        env(gn.gain, t, 0.07, 0.001, 0.012);
-        nz.connect(bp); bp.connect(gn); gn.connect(v.vca);
-        v.srcs.push(o1, o2, o3, nz);
-        v.end = t + decay * 6;
-        v.until(o3, t + 1.2); v.until(nz, t + 0.1);   // silent long before the note ends
-      },
-      harp(v, f, k) { plucked(v, f, k, 'harp', 5400, 0.8); },
-      guitar(v, f, k) { plucked(v, f / 2, k, 'guitar', 3600, 0.7); },
-      musicbox(v, f, k) {
-        const t = v.t, F = f * 2, tau = 0.62 - k * 0.022, out = amp(1);
-        out.connect(v.vca);
-        const parts = [[1, 0.3, tau], [2, 0.07, tau * 0.35], [5.93, 0.045, 0.05]];
-        for (const [r, g, d] of parts) {
-          const o = osc('sine', F * r), gg = amp(0);
-          env(gg.gain, t, g, r > 5 ? 0.001 : 0.002, d);
-          o.connect(gg); gg.connect(out); v.srcs.push(o); v.until(o, t + d * 7);
-        }
-        v.end = t + tau * 7;
-      },
-      flute(v, f, k, hold) {
-        const t = v.t, body = amp(0), lp = filter('lowpass', Math.min(f * 5, 9000), 0.5);
-        body.gain.setValueAtTime(0, t);
-        body.gain.linearRampToValueAtTime(0.27, t + 0.07);
-        body.gain.setTargetAtTime(0.2, t + 0.07, 0.25);
-        lp.connect(body); body.connect(v.vca);
-        const o1 = osc('sine', f), o2 = osc('triangle', f), o3 = osc('sine', f * 2);
-        const g2 = amp(0.2), g3 = amp(0.05);
-        o1.connect(lp); o2.connect(g2); g2.connect(lp); o3.connect(g3); g3.connect(lp);
-        // delayed vibrato (in cents) on every partial
-        const lfo = osc('sine', 5.1), depth = amp(0);
-        depth.gain.setValueAtTime(0, t + 0.22);
-        depth.gain.linearRampToValueAtTime(13, t + 0.7);
-        lfo.connect(depth); depth.connect(o1.detune); depth.connect(o2.detune); depth.connect(o3.detune);
-        // breath noise
-        const nz = noiseSrc(), bp = filter('bandpass', Math.min(f * 2, 8000), 0.8), gn = amp(0);
-        gn.gain.setValueAtTime(0, t);
-        gn.gain.linearRampToValueAtTime(0.055, t + 0.03);
-        gn.gain.setTargetAtTime(0.013, t + 0.03, 0.12);
-        nz.connect(bp); bp.connect(gn); gn.connect(v.vca);
-        v.srcs.push(o1, o2, o3, lfo, nz);
-        v.sustain = true;
-        v.release = rt => {
-          if (v.released) return;
-          v.released = true; clearTimeout(v.safety);
-          rt = Math.max(rt == null ? ctx.currentTime : rt, t + 0.09);
-          for (const p of [body.gain, gn.gain]) { p.cancelScheduledValues(rt); p.setTargetAtTime(0, rt, 0.07); }
-          v.stopAt(rt + 0.6);
-        };
-        if (hold != null) v.release(t + hold);
-        else v.safety = setTimeout(() => v.release(), 20000);
-      },
-      bell(v, f, k) {
-        const t = v.t, out = amp(1), scale = 1 - (k / 14) * 0.35;
-        out.connect(v.vca);
-        const parts = [[1, 0.3, 2.4], [2.0, 0.12, 1.5], [3.0, 0.05, 0.8], [4.16, 0.06, 0.55], [5.43, 0.035, 0.32], [6.79, 0.025, 0.22]];
-        for (const [r, g, d] of parts) {
-          const o = osc('sine', f * r), gg = amp(0);
-          env(gg.gain, t, g, 0.002, d * scale);
-          o.connect(gg); gg.connect(out); v.srcs.push(o); v.until(o, t + d * scale * 6.2);
-        }
-        const nz = noiseSrc(), hp = filter('highpass', 3200), gn = amp(0);
-        env(gn.gain, t, 0.05, 0.001, 0.008);
-        nz.connect(hp); hp.connect(gn); gn.connect(v.vca);
-        v.srcs.push(nz); v.until(nz, t + 0.08);
-        v.end = t + 2.4 * scale * 6.2;
-      }
-    };
-
-    function plucked(v, f, k, kind, cutoff, level) {
-      const t = v.t, { buf, f0 } = ksBuffer(kind, k, f);
-      const src = ctx.createBufferSource();
-      src.buffer = buf; src.playbackRate.value = f / f0;
-      const lp = filter('lowpass', cutoff, 0.4), g = amp(0);
-      const dur = buf.duration / src.playbackRate.value;
-      g.gain.setValueAtTime(level, t);
-      g.gain.setValueAtTime(level, t + dur - 0.3);
-      g.gain.linearRampToValueAtTime(0, t + dur - 0.02);
-      src.connect(lp); lp.connect(g); g.connect(v.vca);
-      const o = osc('sine', f), go = amp(0); // a little body warmth under the string
-      env(go.gain, t, 0.1, 0.004, 0.32);
-      o.connect(go); go.connect(v.vca);
-      v.srcs.push(src, o); v.until(o, t + 2);
-      v.end = t + dur;
+    // Stand-in while nothing could be loaded (offline, or the files are missing): a synthesised piano.
+    function synthPiano(v, f, k) {
+      const t = v.t, body = amp(0), lp = filter('lowpass', 1000, 0.6);
+      lp.frequency.setValueAtTime(Math.min(f * 8, 12000), t);
+      lp.frequency.setTargetAtTime(Math.max(f * 2.6, 900), t + 0.005, 0.38);
+      lp.connect(body); body.connect(v.vca);
+      const o1 = osc('triangle', f), o2 = osc('sawtooth', f), o3 = osc('sine', f * 2);
+      o2.detune.value = 5;
+      const g2 = amp(0.15), g3 = amp(0);
+      env(g3.gain, t, 0.22, 0.003, 0.2);
+      o1.connect(lp); o2.connect(g2); g2.connect(lp); o3.connect(g3); g3.connect(lp);
+      const decay = 0.42 + ((14 - k) / 14) * 0.55;
+      env(body.gain, t, 0.34, 0.004, decay);
+      const nz = noiseSrc(), bp = filter('bandpass', Math.min(f * 5, 7000), 1.1), gn = amp(0);
+      env(gn.gain, t, 0.07, 0.001, 0.012);
+      nz.connect(bp); bp.connect(gn); gn.connect(v.vca);
+      v.srcs.push(o1, o2, o3, nz);
+      v.end = t + decay * 6;
+      v.until(o3, t + 1.2); v.until(nz, t + 0.1);   // silent long before the note ends
     }
-
-    function note(k, delay, hold) {
+    function note(k, delay) {
       if (!ensure()) return null;
+      const inst = INST_BY_ID[settings.instrument] || INSTRUMENTS[0], bank = bankOf(inst.id);
+      if (!bank && banks.has(inst.id)) return null;   // still loading: rather nothing than a wrong sound
       const t = ctx.currentTime + Math.max(0, delay || 0) + 0.004;
       const vca = ctx.createGain();
       vca.connect(bus);
       const stopT = new Map(), early = new Map();
       const v = {
-        t, k, vca, srcs: [], end: t + 4, sustain: false, released: false, dead: false, onend: null, safety: 0,
-        release() {},
+        t, k, vca, srcs: [], offsets: new Map(), end: t + 4, released: false, dead: false, onend: null, safety: 0,
+        release() {},   // the game's notes are one-shots: letting go of a key does not cut them
         until(src, when) { early.set(src, when); },   // a part that falls silent before the note ends
         // stop every source by `when` (a source already set to stop sooner keeps its time: stop() takes the last call)
         stopAt(when) {
@@ -343,10 +269,10 @@
           }
         }
       };
-      (SYNTH[settings.instrument] || SYNTH.piano)(v, FREQ[k], k, hold);
-      for (const s of v.srcs) s.start(t);
+      if (!(bank && sampled(v, inst, bank, k))) synthPiano(v, FREQ[k], k);
+      for (const s of v.srcs) s.start(t, v.offsets.get(s) || 0);
       for (const [s, w] of early) { try { s.stop(w); stopT.set(s, w); } catch (e) { /* ignore */ } }
-      if (!v.sustain) v.stopAt(v.end);
+      v.stopAt(v.end);
       // free the voice when its longest-lived source ends
       let last = v.srcs[0];
       for (const s of v.srcs) if ((stopT.get(s) ?? Infinity) > (stopT.get(last) ?? Infinity)) last = s;
@@ -383,7 +309,7 @@
     }
 
     const stats = { notes: 0 };
-    return { ensure, unlock, applyMix, note, kill, stats, get ctx() { return ctx; } };
+    return { ensure, unlock, applyMix, note, kill, stats, load, ready: id => !!bankOf(id), get ctx() { return ctx; } };
   })();
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -543,10 +469,17 @@
   const labelEls = keyEls.map(b => b.querySelector('.mu-key-label'));
   const fxEls = keyEls.map(b => b.querySelector('.mu-key-fx'));   // ripples go here (clipped to the key)
 
+  // the key's note on the chosen instrument (each one sits in its own octave in the game); a pad's number for drums
+  function noteName(i) {
+    const it = INST_BY_ID[settings.instrument];
+    if (it && it.kind === 'pads') return String((i % it.pads.length) + 1);
+    const shift = it && it.base ? Math.round((it.base - 60) / 12) : 0;
+    return NOTE_NAMES[i].replace(/\d$/, d => String(Number(d) + shift));
+  }
   function labelFor(i) {
     switch (settings.labels) {
       case 'keys': return LAYOUTS[settings.layout].keys[i];
-      case 'notes': return NOTE_NAMES[i];
+      case 'notes': return noteName(i);
       case 'numbers': return String(i + 1);
       default: return '';
     }
@@ -555,7 +488,7 @@
     const L = LAYOUTS[settings.layout];
     keyEls.forEach((b, i) => {
       labelEls[i].textContent = labelFor(i);
-      b.setAttribute('aria-label', `第 ${i + 1} 鍵 ${NOTE_NAMES[i]}，鍵盤 ${L.keys[i]}`);
+      b.setAttribute('aria-label', `第 ${i + 1} 鍵 ${noteName(i)}，鍵盤 ${L.keys[i]}`);
     });
   }
 
@@ -595,7 +528,7 @@
     Audio.ensure();
     keyEls[k].classList.add('is-down');
     ripple(k); bump();
-    heldVoice[k] = Audio.note(k, 0, null);
+    heldVoice[k] = Audio.note(k, 0);
     recordNote(k);
     practiceInput(k);
   }
@@ -693,7 +626,7 @@
   // Player: listen (scheduled audio) and practice (waits for the right keys)
   // ═══════════════════════════════════════════════════════════════════════
   const P = {
-    song: null, notes: [], steps: [], holds: [], duration: 0, mode: 'listen', rate: settings.tempo / 100,
+    song: null, notes: [], steps: [], duration: 0, mode: 'listen', rate: settings.tempo / 100,
     playing: false, pos0: LEAD_IN, anchor: 0, nextSched: 0, nextVis: 0,
     step: 0, hits: new Set(), waiting: false, started: false, hit: 0, miss: 0, elapsed: 0, since: 0,
     sched: 0, raf: 0, pending: new Set(), seeking: false, ended: false
@@ -709,22 +642,11 @@
     }
     return steps;
   }
-  function computeHolds(notes) { // sustain length for held timbres: until the next onset
-    const out = new Array(notes.length);
-    let j = 0;
-    for (let i = 0; i < notes.length; i++) {
-      const t = notes[i][0];
-      if (j <= i) j = i + 1;
-      while (j < notes.length && notes[j][0] <= t + CHORD_MS) j++;
-      out[i] = clamp(((j < notes.length ? notes[j][0] : t + 900) - t) * 0.92, 140, 1500);
-    }
-    return out;
-  }
 
   function loadSong(song, mode, autoplay) {
     stopPlayback();
     const notes = song.notes.map(n => [n[0], n[1]]).sort((a, b) => a[0] - b[0]);
-    P.song = song; P.notes = notes; P.steps = buildSteps(notes); P.holds = computeHolds(notes);
+    P.song = song; P.notes = notes; P.steps = buildSteps(notes);
     P.duration = notes.length ? notes[notes.length - 1][0] + 700 : 0;
     if (mode) P.mode = mode;
     P.ended = false;
@@ -735,7 +657,7 @@
   }
   function unloadSong() {
     stopPlayback();
-    P.song = null; P.notes = []; P.steps = []; P.holds = []; P.duration = 0;
+    P.song = null; P.notes = []; P.steps = []; P.duration = 0;
     updateTransport(); markCurrentSong(); render(LEAD_IN);
   }
 
@@ -794,7 +716,7 @@
     while (P.nextSched < P.notes.length && P.notes[P.nextSched][0] <= horizon) {
       const i = P.nextSched++, [t, k] = P.notes[i];
       if (t < p - 80) continue; // fell behind (e.g. throttled tab): skip rather than burst
-      const v = Audio.note(k, (t - p) / P.rate / 1000, P.holds[i] / P.rate / 1000);
+      const v = Audio.note(k, (t - p) / P.rate / 1000);
       if (v) { P.pending.add(v); v.onend = () => P.pending.delete(v); }
     }
   }
@@ -810,7 +732,7 @@
       } else {
         while (P.nextVis < P.notes.length && P.notes[P.nextVis][0] <= p) {
           const i = P.nextVis++;
-          flash(P.notes[i][1], settings.instrument === 'flute' ? Math.min(P.holds[i] / P.rate, 900) : 230);
+          flash(P.notes[i][1], 230);
         }
         if (p >= P.duration) finishListen();
       }
@@ -1044,24 +966,55 @@
 
   // ── 樂器 ────────────────────────────────────────────────────────────────
   const instGrid = $('#inst-grid');
-  instGrid.innerHTML = INSTRUMENTS.map(it => `<button class="mu-inst" type="button" data-id="${it.id}" aria-pressed="false">${ICON[it.id]}<b>${it.name}</b><span class="mono">${it.en}</span><span class="hand">${it.note}</span></button>`).join('');
+  // the item's game icon as a mask (set inline: a url() inside a CSS variable would resolve against the stylesheet)
+  const icoStyle = it => { const u = `url('assets/img/instruments/${it.icon || it.id}.webp')`; return `-webkit-mask-image:${u};mask-image:${u}`; };
+  const instNote = it => (it.kind === 'pads' ? `${it.pads.length} 個鼓面` : `${it.range || ''} · 15 鍵`);
+  instGrid.innerHTML = INST_GROUPS.map(([g, zh, en]) => {
+    const list = INSTRUMENTS.filter(it => it.group === g);
+    if (!list.length) return '';
+    return `<p class="mu-d-label">${zh} <span class="mono">${en}</span></p><div class="mu-inst-list">` + list.map(it =>
+      `<button class="mu-inst${it.gold ? ' is-gold' : ''}" type="button" data-id="${it.id}" aria-pressed="false">` +
+      `<span class="mu-inst-ico" aria-hidden="true" style="${icoStyle(it)}"></span>` +
+      `<b>${esc(it.name)}</b><span class="mono">${esc(it.game || '')}</span><span class="mu-inst-meta">${instNote(it)}</span></button>`).join('') + '</div>';
+  }).join('');
+  let instLoading = '';
   function applyInstrument() {
     const it = INST_BY_ID[settings.instrument];
     $$('.mu-inst', instGrid).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === it.id)));
     $('#inst-chip-name').textContent = it.name;
-    $('#inst-chip-en').textContent = it.en.toUpperCase();
+    $('#inst-chip-en').textContent = Audio.ready(it.id) ? (it.game || '').toUpperCase() : '載入中…';
+    // drums have 8 (or 4) pads in the game: the keys past them repeat the pads, so they are dimmed
+    const pads = it.kind === 'pads' ? it.pads.length : 0;
+    keysEl.dataset.pads = pads || '';
+    keyEls.forEach((b, i) => b.classList.toggle('is-extra', !!pads && i >= pads));
+    $('#inst-range').textContent = pads ? `${pads} PADS` : (it.range || 'C4–C6').replace('–', ' — ');
+    keysEl.setAttribute('aria-label', pads ? `${pads} 個鼓面（${it.name}）` : `十五個琴鍵（${it.range || 'C4–C6'}，${it.name}）`);
+    refreshLabels();
+  }
+  // fetch the chosen instrument's recordings; `preview` plays a few notes once they are in
+  function useInstrument(id, preview) {
+    instLoading = id;
+    const done = ok => {
+      if (instLoading !== id) return;
+      instLoading = '';
+      applyInstrument();
+      if (!ok) toast('這個樂器的聲音載入失敗，先用合成的鋼琴聲代替', 3600);
+      else if (preview && Audio.ctx && Audio.ctx.state === 'running') {
+        const it = INST_BY_ID[id], ks = it.kind === 'pads' ? [0, 2, 4, 6].map(k => k % it.pads.length) : [7, 9, 11, 14];
+        ks.forEach((k, n) => { Audio.note(k, n * 0.14); setTimeout(() => flash(k, 200), n * 140); });
+      }
+    };
+    applyInstrument();
+    Audio.load(id).then(() => done(true), () => done(false));
   }
   instGrid.addEventListener('click', e => {
     const b = e.target.closest('.mu-inst');
     if (!b) return;
     releaseAll();
     settings.instrument = b.dataset.id;
-    applyInstrument(); saveSettings();
-    if (!Audio.ensure()) return;
-    [7, 9, 11, 14].forEach((k, n) => { // a little preview arpeggio
-      Audio.note(k, n * 0.12, 0.3);
-      setTimeout(() => flash(k, 200), n * 120);
-    });
+    saveSettings();
+    Audio.ensure();
+    useInstrument(b.dataset.id, true);
   });
 
   // ── 樂譜 library ────────────────────────────────────────────────────────
@@ -1294,6 +1247,7 @@
 
   // ── boot ────────────────────────────────────────────────────────────────
   applySettingsUI();
+  useInstrument(settings.instrument);
   renderLibrary();
   updateTransport();
   updateRecUI();
@@ -1314,5 +1268,5 @@
     closeDrawer(false);
     loadSong(song, 'listen', true);
   }
-  window.CandleMusic = { addSong, preview: previewSong, get audio() { return Audio.ctx; }, get notesPlayed() { return Audio.stats.notes; }, get state() { return { mode: P.mode, playing: P.playing, step: P.step, song: P.song && P.song.name, hit: P.hit, miss: P.miss }; } };
+  window.CandleMusic = { addSong, preview: previewSong, get audio() { return Audio.ctx; }, get notesPlayed() { return Audio.stats.notes; }, get instrument() { return settings.instrument; }, get instrumentReady() { return Audio.ready(settings.instrument); }, get state() { return { mode: P.mode, playing: P.playing, step: P.step, song: P.song && P.song.name, hit: P.hit, miss: P.miss }; } };
 })();

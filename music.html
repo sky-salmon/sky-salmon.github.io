@@ -61,7 +61,7 @@
     <div class="mu-body">
       <div class="mu-glow" aria-hidden="true"></div>
       <div class="mu-motes" id="motes" aria-hidden="true"></div>
-      <span class="mu-mark is-left mono" aria-hidden="true">C4 — C6</span>
+      <span class="mu-mark is-left mono" id="inst-range" aria-hidden="true">C4 — C6</span>
       <span class="mu-mark is-right mono" aria-hidden="true">15 KEYS · C MAJOR</span>
 
       <div class="mu-keys" id="keys" role="group" aria-label="十五個琴鍵（C4 到 C6）"></div>
@@ -117,7 +117,7 @@
         <button class="icon-btn mu-close" type="button" aria-label="關閉樂器面板"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
       </header>
       <div class="mu-drawer-body">
-        <p class="mu-d-note hand">每一種聲音都是用振盪器即時合成的 ♪</p>
+        <p class="mu-d-note hand">遊戲裡的樂器原音，每個鍵用的錄音跟遊戲一樣 ♪</p>
         <div class="mu-inst-grid" id="inst-grid" role="group" aria-label="選擇樂器"></div>
       </div>
     </aside>
@@ -299,6 +299,7 @@
   </section>
 </main>
 <script src="assets/js/site.js"></script>
+<script src="assets/js/music-instruments.js"></script>
 <script src="assets/js/music.js"></script>
 <script src="assets/js/firebase-config.js"></script>
 <script src="assets/js/access.js"></script>
