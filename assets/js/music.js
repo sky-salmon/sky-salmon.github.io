@@ -190,6 +190,16 @@
       for (let i = 0; i < n; i++) if (d[i] > 0.004 || d[i] < -0.004) return Math.max(0, i - 8) / buf.sampleRate;
       return 0;
     }
+    // one recording: a request that hangs (it happens right after the site updates) is given up after 10 s and tried
+    // once more, so a pick never stays on 「載入中…」 for good; if it fails again the synthesised piano stands in and
+    // picking the instrument again starts afresh
+    const LOAD_MS = 10000;
+    function fetchRec(f) {
+      const ac = window.AbortController ? new AbortController() : null, timer = ac && setTimeout(() => ac.abort(), LOAD_MS);
+      return fetch(AUDIO_DIR + f + '.mp3', ac ? { signal: ac.signal } : undefined)
+        .then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.arrayBuffer(); })
+        .finally(() => { if (timer) clearTimeout(timer); });
+    }
     function load(id) {
       const inst = INST_BY_ID[id];
       if (!inst) return Promise.resolve(null);
@@ -201,7 +211,7 @@
       b.wait = Promise.all(files.map(f => {
         // another instrument may already hold this recording (the piano's top octave is the season piano's)
         for (const o of banks.values()) if (o.bufs.has(f)) { b.bufs.set(f, o.bufs.get(f)); return null; }
-        return fetch(AUDIO_DIR + f + '.mp3').then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.arrayBuffer(); })
+        return fetchRec(f).catch(() => fetchRec(f))
           .then(ab => (ensure(true) ? decode(ab) : Promise.reject(new Error('no audio'))))
           .then(buf => { b.bufs.set(f, { buf, at: onset(buf) }); });
       })).then(() => { b.state = 'ready'; return b; }, e => { b.state = 'failed'; banks.delete(id); throw e; });
@@ -985,11 +995,12 @@
       `<b>${instName(it.name)}</b><span class="mono">${esc(it.game || '')}</span><span class="mu-inst-meta">${instNote(it)}</span></button>`).join('') + '</div>';
   }).join('');
   let instLoading = '';
+  const instFailed = new Set();   // loading gave up: the synthesised piano is standing in
   function applyInstrument() {
     const it = INST_BY_ID[settings.instrument];
     $$('.mu-inst', instGrid).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === it.id)));
     $('#inst-chip-name').textContent = it.name;
-    $('#inst-chip-en').textContent = Audio.ready(it.id) ? (it.game || '').toUpperCase() : '載入中…';
+    $('#inst-chip-en').textContent = Audio.ready(it.id) ? (it.game || '').toUpperCase() : instFailed.has(it.id) ? '合成鋼琴' : '載入中…';
     // drums have 8 (or 4) pads in the game: the keys past them repeat the pads, so they are dimmed
     const pads = it.kind === 'pads' ? it.pads.length : 0;
     keysEl.dataset.pads = pads || '';
@@ -1000,10 +1011,11 @@
   }
   // fetch the chosen instrument's recordings; `preview` plays a few notes once they are in
   function useInstrument(id, preview) {
-    instLoading = id;
+    instLoading = id; instFailed.delete(id);
     const done = ok => {
       if (instLoading !== id) return;
       instLoading = '';
+      if (!ok) instFailed.add(id);
       applyInstrument();
       if (!ok) toast('這個樂器的聲音載入失敗，先用合成的鋼琴聲代替', 3600);
       else if (preview && Audio.ctx && Audio.ctx.state === 'running') {
