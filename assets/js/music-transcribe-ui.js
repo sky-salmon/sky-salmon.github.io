@@ -24,6 +24,21 @@
   let job = null;
   const opts = { fingers: 2, nudge: 0, quantize: false, sensitivity: 'mid', simplify: 1 };
   let sheet = null;
+  // the instrument the sheet is arranged for: the one chosen on the stage (music.js), with how long its notes ring
+  // and how low it sits (music-instruments.js), so a violin or a cello gets less accompaniment than a glockenspiel
+  function stageInstrument() {
+    const id = window.CandleMusic && window.CandleMusic.instrument;
+    const it = (window.SKY_INSTRUMENTS || []).find(x => x.id === id);
+    return it ? { id: it.id, name: it.name, ring: it.ring, base: it.base } : { id: 'piano', name: '鋼琴' };
+  }
+  function instNote(it) {
+    const why = [];
+    if (it.ring >= 1.5) why.push(`音很長（約 ${it.ring.toFixed(1)} 秒才淡掉）`);
+    else if (it.ring && it.ring <= 0.45) why.push('音很短');
+    if (it.base && it.base <= 36) why.push('音域很低');
+    const more = it.ring && it.ring <= 0.45 && !why.includes('音域很低');
+    return `依目前的樂器<b>「${esc(it.name)}」</b>編排${why.length ? `：${why.join('、')}，伴奏會留得${more ? '多一點' : '少一點'}` : ''}。換了樂器再回到這裡，會重新編排。`;
+  }
 
   async function checkGate() {
     if (!window.Access || !window.Access.enabled) { gate = { code: 'offline' }; render(); return; }
@@ -86,8 +101,9 @@
       <p class="tr-sum">聽到 <b>${i.total}</b> 個音，其中旋律 <b>${i.tune}</b> 個${job.raw.out.sure < 0.85 ? '（錄音偏輕柔，已自動放寬辨識）' : ''}。原曲約為 <b>${esc(i.keyName)}</b>，${shiftTxt}後放進光遇的 15 個鍵。</p>
       <h3 class="mu-d-label">手指數 <small>同一時間最多按幾個鍵</small></h3>${seg('fingers', FINGERS, opts.fingers)}
       <p class="hint tr-acc"><b>${LAYERS[opts.fingers]}</b>。測試錄音上旋律約 ${ACC[opts.sensitivity].tune}% 抓對、雜音約 ${ACC[opts.sensitivity].noise[opts.fingers]}%${opts.sensitivity === 'high' ? '（「高」會多聽出雜音，錄音小聲、漏了很多音時再用）' : ''}。</p>
-      <h3 class="mu-d-label">精簡度 <small>光遇每個鍵都一樣大聲，原曲輕輕帶過的伴奏會變吵</small></h3>${seg('simple', SIMPLE, opts.simplify)}
-      <p class="hint">${['伴奏全部保留。', '旋律、低音、和旋律一起按的和聲都保留；其他伴奏音跟前後的音至少隔 0.2 秒才留（慢的分解和弦幾乎全留，快的音群減半）。', '同上，但伴奏音至少隔 0.35 秒才留，更清爽。'][opts.simplify]}</p>
+      <h3 class="mu-d-label">精簡度 <small>光遇的鍵一樣大聲又會一直響，伴奏容易變吵</small></h3>${seg('simple', SIMPLE, opts.simplify)}
+      <p class="hint">${['伴奏全部保留。', '旋律全部保留；伴奏每一拍最多留一組，挑落在拍點上、跟旋律一起按的，低音優先。前面的音還在響的時候，就不再加伴奏。', '旋律全部保留；伴奏每兩拍最多留一組，更清爽。'][opts.simplify]}</p>
+      ${opts.simplify ? `<p class="hint tr-inst">${instNote(job.inst)}</p>` : ''}
       <h3 class="mu-d-label">移調</h3>
       <div class="tr-row"><button type="button" class="btn" data-tr-nudge="-1" aria-label="降半音">−</button>
         <span class="tr-shift">${opts.nudge ? `自動 ${opts.nudge > 0 ? '+' : ''}${opts.nudge}` : '自動（升降音最少）'}</span>
@@ -95,7 +111,7 @@
       <h3 class="mu-d-label">節奏</h3>${seg('quantize', [[0, '照原本的時間'], [1, `對齊拍子<small>約 ${sheet.bpm} BPM</small>`]], opts.quantize ? 1 : 0)}
       <h3 class="mu-d-label">靈敏度 <small>越高聽到越多音，也越容易多出雜音</small></h3>${seg('sens', SENS, opts.sensitivity)}
       ${rollSVG(sheet.notes)}
-      <p class="hint">${n} 個音、${i.steps} 個時間點${i.snapped ? `；旋律有 ${i.snapped} 個升降音吸附到旁邊的鍵` : ''}${i.folded ? `；${i.folded} 個旋律音超出兩個八度，移了八度` : ''}${i.dropped ? `；${i.dropped} 個伴奏音在黑鍵上或旋律下方放不下，略過` : ''}${i.ghosts ? `；去掉 ${i.ghosts} 個泛音` : ''}。</p>
+      <p class="hint">${n} 個音、${i.steps} 個時間點${i.snapped ? `；旋律有 ${i.snapped} 個升降音吸附到旁邊的鍵` : ''}${i.folded ? `；${i.folded} 個旋律音超出兩個八度，移了八度` : ''}${i.dropped ? `；${i.dropped} 個伴奏音在黑鍵上或旋律下方放不下，略過` : ''}${i.thinned ? `；精簡掉 ${i.thinned} 個伴奏音` : ''}${i.ghosts ? `；去掉 ${i.ghosts} 個泛音` : ''}。</p>
       <label class="field tr-name"><span>樂譜名稱</span><input class="input" id="tr-name" maxlength="60" value="${esc(job.title)}"></label>
       <div class="tr-actions"><button type="button" class="btn btn-primary" data-tr-act="preview"${n ? '' : ' disabled'}>試聽</button>
         <button type="button" class="btn" data-tr-act="save"${n ? '' : ' disabled'}>存進樂譜庫</button>
@@ -111,8 +127,9 @@
   // the model ran once (job.raw.out); 靈敏度 re-reads its notes, everything else only re-arranges them
   async function reread() { job.raw.notes = await mod.notesFrom(job.raw.out, opts.sensitivity); }
   function rebuild() {
+    job.inst = stageInstrument();
     const auto = mod.toSky(job.raw.notes, { fingers: opts.fingers }).info.autoShift;
-    sheet = mod.toSky(job.raw.notes, { fingers: opts.fingers, quantize: opts.quantize, transpose: auto + opts.nudge, simplify: opts.simplify });
+    sheet = mod.toSky(job.raw.notes, { fingers: opts.fingers, quantize: opts.quantize, transpose: auto + opts.nudge, simplify: opts.simplify, instrument: job.inst });
   }
   async function start(file) {
     if (!file) return;
@@ -160,6 +177,13 @@
     rebuild(); render();
   });
 
-  window.TranscribeUI = { open() { if (!gate.ok) checkGate(); } };
+  window.TranscribeUI = { open() {
+    if (!gate.ok) { checkGate(); return; }
+    // back from the instrument drawer with another instrument: arrange the sheet again for it
+    if (job && job.raw && sheet && job.inst && job.inst.id !== stageInstrument().id) {
+      const name = ($('#tr-name') || {}).value; if (name != null) job.title = name;
+      rebuild(); render();
+    }
+  } };
   if (window.FIREBASE_EMULATOR) window.__transcribeTest = { start, state: () => ({ gate, job: job && { stage: job.stage, error: job.error, raw: !!job.raw }, sheet, opts }) };
 })();
