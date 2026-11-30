@@ -102,7 +102,7 @@
       <h3 class="mu-d-label">手指數 <small>同一時間最多按幾個鍵</small></h3>${seg('fingers', FINGERS, opts.fingers)}
       <p class="hint tr-acc"><b>${LAYERS[opts.fingers]}</b>。測試錄音上旋律約 ${ACC[opts.sensitivity].tune}% 抓對、雜音約 ${ACC[opts.sensitivity].noise[opts.fingers]}%${opts.sensitivity === 'high' ? '（「高」會多聽出雜音，錄音小聲、漏了很多音時再用）' : ''}。</p>
       <h3 class="mu-d-label">精簡度 <small>光遇的鍵一樣大聲又會一直響，伴奏容易變吵</small></h3>${seg('simple', SIMPLE, opts.simplify)}
-      <p class="hint">${['伴奏全部保留。', '旋律全部保留；伴奏每一拍最多留一組，挑落在拍點上、跟旋律一起按的，低音優先。前面的音還在響的時候，就不再加伴奏。', '旋律全部保留；伴奏每兩拍最多留一組，更清爽。'][opts.simplify]}</p>
+      <p class="hint">${['伴奏全部保留。', '旋律全部保留；伴奏每拍最多留兩組，所以八分音符的伴奏型（分解和弦、反覆的伴奏句）會完整保留，更快的才精簡；同一個鍵不連續重按。前面的音還在響的時候，就不再加伴奏。', '旋律全部保留；伴奏每拍最多留一組，挑落在拍點上的，低音優先，更清爽。'][opts.simplify]}</p>
       ${opts.simplify ? `<p class="hint tr-inst">${instNote(job.inst)}</p>` : ''}
       <h3 class="mu-d-label">移調</h3>
       <div class="tr-row"><button type="button" class="btn" data-tr-nudge="-1" aria-label="降半音">−</button>

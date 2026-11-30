@@ -283,13 +283,14 @@ function underKey(m, natural, ceiling, bass) {
 // A Sky key sounds at full strength and rings on after it is struck, so the left hand of a piano cover — soft
 // under the tune in the original — fills every gap and piles up: busy on any instrument, a blur on one whose notes
 // ring long (a violin, a cello) or sit low (a contrabass). The tune always stays. The other notes are taken by the
-// beat: at 1 (適中) at most one moment a beat, at 2 (精簡) one every two beats (a fast beat counts in pairs) — the one with the most weight (on the
+// beat: at 1 (適中) at most two moments a beat — an eighth-note left hand (a loop, a broken chord) stays whole and only
+// faster filler is thinned —, at 2 (精簡) one a beat (a fast beat counts in pairs) — the one with the most weight (on the
 // beat, struck with a tune note, the bass well before the rest). Then, in time order, a note joins only while what
 // is still ringing there stays under a budget (the bass gets one more): every note struck before counts as its level by then, fading at the
 // instrument's pace (`ring`: seconds to fall 20 dB, the music page's measure of its recordings), and a low note
 // counts more (under E3 it masks more). So the same song keeps more of its accompaniment on a glockenspiel than
 // on a violin. `instrument` = { ring, base } (base = the instrument's lowest key, MIDI); a piano when not given.
-export const ARRANGE = { budget: { 1: 3, 2: 2.2 }, beats: { 1: 1, 2: 2 }, ring: 0.66, bass: 3, bassRoom: 1, withTune: 1.3, repeat: 1 };
+export const ARRANGE = { budget: { 1: 3, 2: 2.2 }, beats: { 1: 0.5, 2: 1 }, ring: 0.66, bass: 3, bassRoom: 1, withTune: 1.3, repeat: 1 };
 function arrange(items, level, inst = {}) {
   const tune = items.filter(it => it.pr === 0), rest = items.filter(it => it.pr > 0);
   if (!rest.length) return items;
@@ -305,7 +306,7 @@ function arrange(items, level, inst = {}) {
   rest.forEach(it => { const m = moments[moments.length - 1]; if (m && it.t - m.t <= 0.07) m.items.push(it); else moments.push({ t: it.t, items: [it] }); });
   const tuneT = tune.map(it => it.t);
   const withTune = t => { let lo = 0, hi = tuneT.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (tuneT[mid] < t - 0.07) lo = mid + 1; else hi = mid; } return lo < tuneT.length && tuneT[lo] <= t + 0.07; };
-  // a fast beat (under 0.45 s) counts in pairs, so 適中 never takes more than about two moments a second
+  // a fast beat (under 0.45 s) counts in pairs, so 精簡 never takes more than about two moments a second
   const unit = (ARRANGE.beats[level] || 1) * (P < 0.45 ? 2 : 1), slots = new Map();
   moments.forEach(m => {
     m.score = strength(m.t) * (withTune(m.t) ? ARRANGE.withTune : 1) * m.items.reduce((a, it) => a + (it.pr === 1 ? ARRANGE.bass : 1) * (it.n.amp ?? 0.5), 0);
