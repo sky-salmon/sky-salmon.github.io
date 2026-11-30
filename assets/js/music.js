@@ -57,7 +57,12 @@
   if (!INSTRUMENTS.length) INSTRUMENTS.push({ id: 'piano', game: 'Piano', name: '鋼琴', group: 'melody', kind: 'keys', base: 60, keys: [], rec: {}, gain: 1 });
   const INST_BY_ID = Object.fromEntries(INSTRUMENTS.map(i => [i.id, i]));
   const INST_GROUPS = [['melody', '旋律', 'Melody'], ['bass', '低音', 'Bass'], ['wind', '管樂', 'Wind'], ['drums', '打擊', 'Drums']];
-  const OLD_INSTRUMENT = { musicbox: 'glock', bell: 'bell1' };   // timbres of the old synthesiser → closest game instrument
+  // saved choices that no longer exist → the closest instrument now: the old synthesiser's timbres, and the first
+  // release's 'gold' names (renamed after the item that plays each set; gold guitar and drum machine have no item)
+  const OLD_INSTRUMENT = {
+    musicbox: 'glock', bell: 'bell1',
+    goldpiano: 'placepiano', goldhandpan: 'handpan2', golddundun: 'dundun2', goldbugle: 'bugle2', goldguitar: 'guitar', tr909: 'drum',
+  };
 
   // ── settings ────────────────────────────────────────────────────────────
   const reduceMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -968,14 +973,16 @@
   const instGrid = $('#inst-grid');
   // the item's game icon as a mask (set inline: a url() inside a CSS variable would resolve against the stylesheet)
   const icoStyle = it => { const u = `url('assets/img/instruments/${it.icon || it.id}.webp')`; return `-webkit-mask-image:${u};mask-image:${u}`; };
+  // 「敦敦鼓（另一款）」: the bracketed part on its own smaller line, so a long name never breaks mid-word
+  const instName = n => { const i = n.indexOf('（'); return i > 0 ? `${esc(n.slice(0, i))}<small>${esc(n.slice(i))}</small>` : esc(n); };
   const instNote = it => (it.kind === 'pads' ? `${it.pads.length} 個鼓面` : `${it.range || ''} · 15 鍵`);
   instGrid.innerHTML = INST_GROUPS.map(([g, zh, en]) => {
     const list = INSTRUMENTS.filter(it => it.group === g);
     if (!list.length) return '';
     return `<p class="mu-d-label">${zh} <span class="mono">${en}</span></p><div class="mu-inst-list">` + list.map(it =>
-      `<button class="mu-inst${it.gold ? ' is-gold' : ''}" type="button" data-id="${it.id}" aria-pressed="false">` +
+      `<button class="mu-inst" type="button" data-id="${it.id}" aria-pressed="false">` +
       `<span class="mu-inst-ico" aria-hidden="true" style="${icoStyle(it)}"></span>` +
-      `<b>${esc(it.name)}</b><span class="mono">${esc(it.game || '')}</span><span class="mu-inst-meta">${instNote(it)}</span></button>`).join('') + '</div>';
+      `<b>${instName(it.name)}</b><span class="mono">${esc(it.game || '')}</span><span class="mu-inst-meta">${instNote(it)}</span></button>`).join('') + '</div>';
   }).join('');
   let instLoading = '';
   function applyInstrument() {
