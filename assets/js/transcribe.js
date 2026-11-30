@@ -271,11 +271,53 @@ function underKey(m, natural, ceiling, bass) {
   return bass ? c[0] : c.reduce((a, b) => (Math.abs(b - natural) < Math.abs(a - natural) ? b : a));
 }
 
+// ── arranging (精簡度) ────────────────────────────────────────────────────────
+// A Sky key sounds at full strength and rings on after it is struck, so the left hand of a piano cover — soft
+// under the tune in the original — fills every gap and piles up: busy on any instrument, a blur on one whose notes
+// ring long (a violin, a cello) or sit low (a contrabass). The tune always stays. The other notes are taken by the
+// beat: at 1 (適中) at most one moment a beat, at 2 (精簡) one every two beats (a fast beat counts in pairs) — the one with the most weight (on the
+// beat, struck with a tune note, the bass well before the rest). Then, in time order, a note joins only while what
+// is still ringing there stays under a budget (the bass gets one more): every note struck before counts as its level by then, fading at the
+// instrument's pace (`ring`: seconds to fall 20 dB, the music page's measure of its recordings), and a low note
+// counts more (under E3 it masks more). So the same song keeps more of its accompaniment on a glockenspiel than
+// on a violin. `instrument` = { ring, base } (base = the instrument's lowest key, MIDI); a piano when not given.
+export const ARRANGE = { budget: { 1: 3, 2: 2.2 }, beats: { 1: 1, 2: 2 }, ring: 0.66, bass: 3, bassRoom: 1, withTune: 1.3 };
+function arrange(items, level, inst = {}) {
+  const tune = items.filter(it => it.pr === 0), rest = items.filter(it => it.pr > 0);
+  if (!rest.length) return items;
+  // the beat: its length from all the onsets, where it falls from the tune and the bass (weighted by how firmly
+  // they are struck): the circular mean of their positions within a beat
+  const P = beatOf(items.map(it => it.t)), w0 = 2 * Math.PI / P;
+  let sx = 0, sy = 0;
+  items.forEach(it => { if (it.pr > 1) return; const w = (it.n.amp ?? 0.5) * (it.pr === 1 ? 2 : 1); sx += w * Math.cos(w0 * it.t); sy += w * Math.sin(w0 * it.t); });
+  const phase = Math.atan2(sy, sx) / w0, beat = t => (t - phase) / P;
+  const strength = t => { const b = beat(t), d = Math.abs(b - Math.round(b)) * P, h = Math.abs(2 * b - Math.round(2 * b)) * P / 2; return d <= 0.07 ? 1 : h <= 0.07 ? 0.5 : 0.25; };
+  // moments: notes struck within 70 ms of each other
+  const moments = [];
+  rest.forEach(it => { const m = moments[moments.length - 1]; if (m && it.t - m.t <= 0.07) m.items.push(it); else moments.push({ t: it.t, items: [it] }); });
+  const tuneT = tune.map(it => it.t);
+  const withTune = t => { let lo = 0, hi = tuneT.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (tuneT[mid] < t - 0.07) lo = mid + 1; else hi = mid; } return lo < tuneT.length && tuneT[lo] <= t + 0.07; };
+  // a fast beat (under 0.45 s) counts in pairs, so 適中 never takes more than about two moments a second
+  const unit = (ARRANGE.beats[level] || 1) * (P < 0.45 ? 2 : 1), best = new Map();
+  moments.forEach(m => {
+    m.score = strength(m.t) * (withTune(m.t) ? ARRANGE.withTune : 1) * m.items.reduce((a, it) => a + (it.pr === 1 ? ARRANGE.bass : 1) * (it.n.amp ?? 0.5), 0);
+    const slot = Math.floor(beat(m.t) / unit + 0.15 / unit);   // a note a little early counts with its beat
+    const b = best.get(slot); if (!b || m.score > b.score) best.set(slot, m);
+  });
+  // what is ringing: each note's level by then, fading with the instrument's ring (−20 dB at `ring` s)
+  const tau = (inst.ring || ARRANGE.ring) / Math.LN10, lift = (inst.base ?? 60) - 60;
+  const heavy = x => 1 + Math.max(0, (52 - (x + lift)) / 12);
+  const on = tune.slice(), budget = ARRANGE.budget[level] || ARRANGE.budget[1];
+  const load = t => on.reduce((a, it) => (it.t <= t + 0.07 && it.t > t - 6 * tau ? a + heavy(it.x) * Math.exp(-Math.max(0, t - it.t) / tau) : a), 0);
+  [...best.values()].sort((a, b) => a.t - b.t).forEach(m => m.items.forEach(it => { if (load(it.t) + heavy(it.x) <= budget + (it.pr === 1 ? ARRANGE.bassRoom : 0)) on.push(it); }));
+  return on;
+}
+
 export function toSky(notesIn, opts = {}) {
   const fingers = opts.fingers || 0;                       // 0 = no limit
   const all = notesIn.filter(n => n.midi >= 21 && n.midi <= 108).slice().sort((a, b) => a.t - b.t || b.midi - a.midi);
   const notes = opts.ghosts === false ? all : dropGhosts(all, opts.ghostRatio);
-  const stats = { snapped: 0, folded: 0, dropped: 0, ghosts: all.length - notes.length, total: all.length, merged: 0, tune: 0, bass: 0, acc: 0 };
+  const stats = { snapped: 0, folded: 0, dropped: 0, ghosts: all.length - notes.length, total: all.length, merged: 0, tune: 0, bass: 0, acc: 0, thinned: 0 };
   const fate = opts.trace ? new Map() : null, mark = (n, f) => { if (fate) fate.set(n, f); };
   if (fate) { const kept = new Set(notes); all.forEach(n => { if (!kept.has(n)) mark(n, 'ghost'); }); }
   if (!notes.length) return { notes: [], bpm: 120, t0: 0, info: Object.assign({ shift: 0, autoShift: 0, octave: 0, keyName: '', steps: 0 }, stats) };
@@ -329,33 +371,10 @@ export function toSky(notesIn, opts = {}) {
   let k = cost.indexOf(Math.min(...cost));
   for (let p = phrases.length - 1; p >= 0; p--) { pick[p] = OCT[k]; if (p) k = back[p - 1][k]; }
   phrases.forEach((ph, p) => ph.forEach(n => tuneSky.set(n, tuneKey(Math.round(n.midi) + shift + pick[p], sh.hist, shift, stats))));
-  // 精簡度 (opts.simplify): a Sky key always sounds at full strength, so the soft fills of a left hand — under the
-  // tune in the original — come out as loud as the tune and crowd it. The tune, the bass and the notes struck with a
-  // tune note (its harmony) always stay; the other accompaniment notes are taken most important first (loudest ×
-  // longest × surest onset) and kept only if no kept moment is closer than the spacing: 0.2 s at 1, 0.35 s at 2. So a
-  // slow arpeggio (a note every 0.25 s or more) stays almost whole and a fast run is thinned, at the song's own pace.
-  const simplify = opts.simplify || 0, fillKeep = new Set();
-  if (simplify) {
-    const GAP = simplify >= 2 ? 0.35 : 0.2, kept = [], fills = [];
-    const tuneT = tuneList.map(x => x.t);
-    const near = t => { let lo = 0, hi = tuneT.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (tuneT[mid] <= t) lo = mid + 1; else hi = mid; } return [tuneT[lo - 1], tuneT[lo]]; };
-    notes.forEach((n, i) => {
-      if (role[i] !== 'acc') { kept.push(n.t); return; }
-      const [prev, next] = near(n.t);
-      if ((prev != null && n.t - prev <= 0.07) || (next != null && next - n.t <= 0.1)) { fillKeep.add(n); kept.push(n.t); }
-      else fills.push(n);
-    });
-    kept.sort((x, y) => x - y);
-    const clear = t => { let lo = 0, hi = kept.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (kept[mid] < t) lo = mid + 1; else hi = mid; }
-      return (lo >= kept.length || kept[lo] - t >= GAP) && (lo === 0 || t - kept[lo - 1] >= GAP); };
-    fills.sort((x, y) => (y.amp ?? 0.5) * Math.min(1, y.d || 0.2) * (y.on ?? 0.7) - (x.amp ?? 0.5) * Math.min(1, x.d || 0.2) * (x.on ?? 0.7));
-    fills.forEach(n => { if (clear(n.t)) { fillKeep.add(n); const j = kept.findIndex(t => t > n.t); kept.splice(j < 0 ? kept.length : j, 0, n.t); } });
-  }
   tp = 0;
   const items = [];
   notes.forEach((n, i) => {
     const r = role[i];
-    if (simplify && r === 'acc' && !fillKeep.has(n)) { mark(n, 'simplified'); return; }
     if (r === 'tune') { items.push({ t: n.t, x: tuneSky.get(n), pr: 0, n }); stats.tune++; return; }
     if (fingers === 1) { mark(n, 'tune-only'); return; }
     const tn = tuneAt(n.t), m = Math.round(n.midi) + shift;
@@ -367,6 +386,10 @@ export function toSky(notesIn, opts = {}) {
     items.push({ t: n.t, x, pr: r === 'bass' ? 1 : 2, n }); stats[r]++;
   });
   items.sort((a, b) => a.t - b.t || a.pr - b.pr || b.x - a.x);
+  if (opts.simplify && fingers !== 1) {
+    const kept = new Set(arrange(items, opts.simplify, opts.instrument));
+    for (let j = items.length - 1; j >= 0; j--) if (!kept.has(items[j])) { const it = items[j]; stats[it.pr === 1 ? 'bass' : 'acc']--; stats.thinned++; mark(it.n, 'simplified'); items.splice(j, 1); }
+  }
   // moments: notes within 70 ms are played together, and a left hand up to 100 ms ahead of the tune joins its chord (at
   // the tune's time); a key already struck in the last 150 ms by another voice is not struck again
   let steps = [];
