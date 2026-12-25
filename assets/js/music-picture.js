@@ -2,10 +2,23 @@
  *
  *   const book = await makePictures({ kit, title, sign, cols, width })   // kit = CandleMusic.videoKit()
  *   book.pages, book.draw(ctx, n)                                        // one picture on a canvas of book.width × book.height
- *   await book.files({ long, onProgress })                               // [File] .jpg — one a page, or seven joined top to bottom */
+ *   await book.files({ sizes, onProgress })                              // [File] .jpg — sizes: how many pages each file joins, top to bottom
+ *   cut('each', 5, 14) → [5, 5, 4]   cut('div', 2, 14) → [7, 7]          // ways to cut 14 pages */
 import { M, canvas, faces, scene, painter } from './music-draw.js';
 
-const PER = 7;                                              // pictures in a long one
+// n pages into files: one each, `k` to a file, or `k` files as even as can be (the first ones take what is left over)
+export function cut(how, k, n) {
+  if (how === 'one') return Array(n).fill(1);
+  k = Math.min(n, Math.max(1, Math.round(k) || 1));
+  if (how === 'div') return Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
+  return Array.from({ length: Math.ceil(n / k) }, (_, i) => Math.min(k, n - i * k));
+}
+/* how wide a picture can be when `n` are joined. Browsers refuse a canvas that is too large: on phones older iPhones stop at
+ * 16.7 million pixels, elsewhere some stop at 32,767 pixels high. Past that the whole picture is made smaller, not cut off. */
+export function widthFor(n, phone) {
+  const full = phone ? 1920 : 2560, fits = phone ? Math.sqrt(2 * 16.7e6 / n) : 2 * 32700 / n;
+  return Math.floor(Math.min(full, fits) / 4) * 4;
+}
 const COUNT = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 
 export async function makePictures({ kit, title, sign, cols, width }) {
@@ -29,13 +42,14 @@ export async function makePictures({ kit, title, sign, cols, width }) {
     p.text(g, `${n + 1} / ${pages}`, end, 1024 * U, 30 * U, { a: 'right', c: 'rgba(255,250,240,.75)' });
   }
   const jpg = c => new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('picture'))), 'image/jpeg', 0.93));
-  async function files({ long, onProgress = () => {} }) {
-    const name = title.replace(/[\\/:*?"<>|#]+/g, '_').slice(0, 50).trim() || 'song', out = [], step = long ? PER : 1, all = Math.ceil(pages / step);
+  async function files({ sizes, onProgress = () => {} }) {
+    const name = title.replace(/[\\/:*?"<>|#]+/g, '_').slice(0, 50).trim() || 'song', out = [], all = sizes.length, long = sizes.some(n => n > 1);
+    let from = 0;
     for (let i = 0; i < all; i++) {
-      const from = i * step, n = Math.min(step, pages - from), c = canvas(W, H * n), g = c.getContext('2d', { alpha: false });
+      const n = sizes[i], c = canvas(W, H * n), g = c.getContext('2d', { alpha: false });
       for (let j = 0; j < n; j++) { g.save(); g.translate(0, H * j); draw(g, from + j); g.restore(); }
       const no = long ? (all > 1 ? `_長圖${i + 1}` : '_長圖') : `_${String(i + 1).padStart(2, '0')}`;
-      out.push(new File([await jpg(c)], `${name}${no}.jpg`, { type: 'image/jpeg' })); c.width = c.height = 0;
+      out.push(new File([await jpg(c)], `${name}${no}.jpg`, { type: 'image/jpeg' })); c.width = c.height = 0; from += n;
       onProgress((i + 1) / all); await new Promise(r => setTimeout(r));
     }
     return out;

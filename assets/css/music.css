@@ -607,3 +607,19 @@ body[data-page="music"] main { z-index: 2; } /* keep bottom sheets above the foo
 #export-body .tr-progress { margin-top: 16px; }
 #export-body .tr-sum { margin-top: 12px; }
 #export-body .text-link { border: 0; background: none; padding: 2px 4px; color: var(--ink-soft); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* 怎麼切: the total, the number to cut by, and the cut drawn as stacks of pictures */
+.vd-cut { margin-top: 12px; min-height: 150px; }
+.vd-total { margin: 0; font-size: 14px; color: var(--ink-soft); }
+.vd-total b { margin-inline: 2px; font-size: 22px; font-weight: 700; color: var(--gold-hi); font-variant-numeric: tabular-nums; }
+.vd-eq { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 14.5px; color: var(--ink); }
+.vd-step { display: inline-flex; align-items: stretch; height: 40px; border-radius: 12px; border: 1px solid var(--gold-line-2); overflow: hidden; background: rgba(255, 255, 255, .03); }
+.vd-step button { width: 40px; border: 0; background: transparent; color: var(--gold); font-size: 18px; line-height: 1; }
+.vd-step button:hover:not(:disabled) { background: rgba(233, 194, 122, .14); }
+.vd-step button:disabled { opacity: .3; cursor: default; }
+.vd-step input { width: 46px; border: 0; border-inline: 1px solid var(--gold-line-2); background: transparent; color: var(--ink); font: 700 16px var(--font-mono); text-align: center; }
+.vd-step input:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.vd-plan { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 14px; }
+.vd-plan figure { display: grid; justify-items: center; gap: 4px; margin: 0; }
+.vd-plan div { display: grid; gap: 1px; padding: 2px; border-radius: 4px; border: 1px solid var(--gold); }
+.vd-plan i { display: block; width: 22px; height: 11px; border-radius: 1px; background: rgba(233, 194, 122, .42); }
+.vd-plan figcaption { font: 500 10.5px var(--font-mono); color: var(--muted); }
