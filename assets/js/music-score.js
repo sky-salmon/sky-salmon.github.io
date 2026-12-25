@@ -119,9 +119,40 @@
   // ── the view ──────────────────────────────────────────────────────────────
   const LINES = { 1: 3, 2: 3, 3: 4, 4: 4, 5: 5, 6: 5 };     // lines a page aims for, by columns
   const ROW = 1.26, GAP = 1.5, TIGHT = 1.12;                               // row height, space above a line (bar number, dots) and the least of it, in digits
+  // the score cut into lines of `cols` bars and pages of W × H: { S, bw, pad, slot, fs, lines, pages, cols }
+  function paginate(lay, W, H, cols, min, max, want) {
+    const aim = want || LINES[cols];
+    const S = lay.slots, bw = (W - 3) / cols, pad = bw * 0.045, slot = (bw - pad * 1.4) / S;
+    // (one row to spare, so a line with four keys at once doesn't push the last line to the next page)
+    const fs = clamp(Math.min(slot / 0.6, H / (aim * (3 * ROW + 0.2 + GAP) + ROW)), min, max);
+    const lines = []; for (let b = 0; b < lay.bars; b += cols) lines.push({ bar: b, rows: 3 });
+    lay.moments.forEach(m => { const l = lines[Math.floor(m.p / S / cols)]; l.rows = Math.max(l.rows, m.row + m.ks.length); });
+    // the same number of lines on every page: taller lines take their room from the space between the lines
+    const most = want || Math.max(aim, Math.floor(H / ((3 * ROW + 0.2 + GAP) * fs))), pages = [];
+    let used = 0, gap = 0;
+    lines.forEach(l => {
+      l.h = (l.rows * ROW + 0.2) * fs;
+      const pg = pages[pages.length - 1];
+      if (!pg || pg.length >= most || used + l.h + (pg.length + 1) * TIGHT * fs > H + 1) { pages.push([]); used = 0; }
+      used += l.h; l.page = pages.length - 1; pages[l.page].push(l);
+    });
+    pages.forEach((pg, i) => {
+      const free = (H - pg.reduce((s, l) => s + l.h, 0)) / pg.length;
+      if (!i || i < pages.length - 1 || free < gap) gap = Math.min(free, (want ? 3.6 : 2.6) * fs);    // the last page keeps the spacing of the one before
+      let y = 0; pg.forEach(l => { y += gap; l.y = y; y += l.h; });
+    });
+    return { S, bw, pad, slot, fs, lines, pages, cols };
+  }
+  const lineAt = (geo, p) => geo.lines[Math.floor(p / geo.S / geo.cols)];
+  const xAt = (geo, l, p) => 1.5 + (p / geo.S - l.bar) * geo.bw + geo.pad + geo.slot / 2 - geo.pad * 1.4 * (mod(p, geo.S) / geo.S);
+  const yAt = (geo, l, m, j) => l.y + (m.row + j + 0.86) * ROW * geo.fs;      // the baseline of a moment's j-th key
+  // the moments on a page: [first index, end index)
+  function momentsOn(lay, geo, pg) { return [upTo(lay.moments, pg[0].bar * geo.S - 0.01, 'p') + 1, upTo(lay.moments, (pg[pg.length - 1].bar + geo.cols) * geo.S - 0.001, 'p') + 1]; }
+
   function create(root, opts) {
     root.innerHTML = `<div class="mu-score-head"><span class="mu-score-page mono" data-page></span>
-        <div class="mu-score-cols" role="group" aria-label="一行幾小節"><span aria-hidden="true">欄數</span><span class="mu-score-seg" data-cols></span></div></div>
+        <div class="mu-score-cols" role="group" aria-label="一行幾小節"><span aria-hidden="true">欄數</span><span class="mu-score-seg" data-cols></span>
+        <button type="button" class="mu-score-out" data-out aria-label="導出圖片譜或影片"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></svg><span>導出</span></button></div></div>
       <div class="mu-score-view" data-view role="img"><i class="mu-score-cursor" data-cursor></i><div class="mu-score-sheet" data-sheet></div></div>`;
     const $ = n => root.querySelector(`[data-${n}]`), view = $('view'), sheet = $('sheet'), cursor = $('cursor'), pageEl = $('page'), colsEl = $('cols');
     let song = null, lay = null, want = null, cols = 4, geo = null, pages = [], page = -1, on = -1, last = 0, W = 0, H = 0;
@@ -140,43 +171,21 @@
         colsEl.innerHTML = list.map(n => `<button type="button" data-n="${n}" aria-label="一行 ${n} 小節">${n}</button>`).join('');
       }
       colsEl.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.n === cols)));
-      const S = lay.slots, bw = (W - 3) / cols, pad = bw * 0.045, slot = (bw - pad * 1.4) / S;
-      // (one row to spare, so a line with four keys at once doesn't push the last line to the next page)
-      const fs = clamp(Math.min(slot / 0.6, H / (LINES[cols] * (3 * ROW + 0.2 + GAP) + ROW)), 9, 26);
-      // lines, then pages: a line with four or more keys at once is a row taller
-      const lines = []; for (let b = 0; b < lay.bars; b += cols) lines.push({ bar: b, rows: 3 });
-      lay.moments.forEach(m => { const l = lines[Math.floor(m.p / S / cols)]; l.rows = Math.max(l.rows, m.row + m.ks.length); });
-      // the same number of lines on every page: taller lines take their room from the space between the lines
-      const most = Math.max(LINES[cols], Math.floor(H / ((3 * ROW + 0.2 + GAP) * fs)));
-      pages = []; let used = 0;
-      lines.forEach(l => {
-        l.h = (l.rows * ROW + 0.2) * fs;
-        const pg = pages[pages.length - 1];
-        if (!pg || pg.length >= most || used + l.h + (pg.length + 1) * TIGHT * fs > H + 1) { pages.push([]); used = 0; }
-        used += l.h; l.page = pages.length - 1; pages[l.page].push(l);
-      });
-      let gap = 0;
-      pages.forEach((pg, i) => {
-        const free = (H - pg.reduce((s, l) => s + l.h, 0)) / pg.length;
-        if (!i || i < pages.length - 1 || free < gap) gap = Math.min(free, 2.6 * fs);    // the last page keeps the spacing of the one before
-        let y = 0; pg.forEach(l => { y += gap; l.y = y; y += l.h; });
-      });
-      geo = { S, bw, pad, slot, fs, lines };
+      geo = paginate(lay, W, H, cols, 9, 26); pages = geo.pages;
       page = -1; on = -1; draw(last);
     }
-    const x = (l, p) => 1.5 + (p / geo.S - l.bar) * geo.bw + (l => geo.pad + geo.slot / 2 - (geo.pad * 1.4) * (mod(p, geo.S) / geo.S))();
     function sheetSVG(pg) {
-      const { S, bw, fs } = geo, first = pg[0].bar * S, end = (pg[pg.length - 1].bar + cols) * S; let s = '';
+      const { bw, fs } = geo, [first, end] = momentsOn(lay, geo, pg); let s = '';
       const n1 = v => v.toFixed(1);
       pg.forEach(l => {
         const count = Math.min(cols, lay.bars - l.bar);
         s += `<text class="no" x="0" y="${n1(l.y - fs * 0.42)}" font-size="${n1(Math.max(9, fs * 0.56))}">${l.bar + 1}</text>`;
         for (let b = 0; b <= count; b++) s += `<rect x="${n1(b * bw)}" y="${n1(l.y)}" width="2" height="${n1(l.h)}"/>`;
       });
-      for (let i = upTo(lay.moments, first - 0.01, 'p') + 1; i < lay.moments.length && lay.moments[i].p < end; i++) {
-        const m = lay.moments[i], l = geo.lines[Math.floor(m.p / S / cols)], cx = x(l, m.p);
+      for (let i = first; i < end; i++) {
+        const m = lay.moments[i], l = lineAt(geo, m.p), cx = xAt(geo, l, m.p);
         s += `<g data-i="${i}">` + m.ks.map((k, j) => {
-          const y = l.y + (m.row + j + 0.86) * ROW * fs, r = fs * 0.068;
+          const y = yAt(geo, l, m, j), r = fs * 0.068;
           let g = `<text x="${n1(cx)}" y="${n1(y)}" font-size="${n1(fs)}">${k % 7 + 1}</text>`;
           for (let o = 0; o < Math.floor(k / 7); o++) g += `<circle cx="${n1(cx)}" cy="${n1(y - fs * (0.86 + o * 0.2))}" r="${r.toFixed(2)}"/>`;
           return g;
@@ -186,7 +195,7 @@
     }
     function draw(ms) {
       if (!geo) return;
-      const p = clamp(placeAt(lay, ms), 0, lay.bars * geo.S - 0.01), l = geo.lines[Math.floor(p / geo.S / cols)];
+      const p = clamp(placeAt(lay, ms), 0, lay.bars * geo.S - 0.01), l = lineAt(geo, p);
       if (l.page !== page) {
         page = l.page; on = -1;
         sheet.innerHTML = sheetSVG(pages[page]);
@@ -195,7 +204,7 @@
         cursor.style.height = '';
       }
       if (cursor.line !== l) { cursor.line = l; cursor.style.height = l.h.toFixed(1) + 'px'; }
-      cursor.style.transform = `translate3d(${x(l, p).toFixed(1)}px, ${l.y.toFixed(1)}px, 0)`;
+      cursor.style.transform = `translate3d(${xAt(geo, l, p).toFixed(1)}px, ${l.y.toFixed(1)}px, 0)`;
       const i = upTo(lay.moments, ms + 4, 't'), lit = i >= 0 && ms - lay.moments[i].t < 420 ? i : -1;
       if (lit !== on) {
         const a = on >= 0 && sheet.querySelector(`g[data-i="${on}"]`), b = lit >= 0 && sheet.querySelector(`g[data-i="${lit}"]`);
@@ -203,6 +212,7 @@
         on = lit;
       }
     }
+    $('out').addEventListener('click', e => opts.onExport(e.currentTarget));
     colsEl.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; want = +b.dataset.n; opts.onCols(want); measure(); });
     // a click goes to the moment there
     view.addEventListener('click', e => {
@@ -224,5 +234,5 @@
       get info() { return lay && geo ? { bars: lay.bars, slots: lay.slots, cols, page: page + 1, pages: pages.length, fs: geo.fs, choices: choices() } : null; }
     };
   }
-  window.MusicScore = { layout, create, placeAt, timeAt };
+  window.MusicScore = { layout, create, placeAt, timeAt, paginate, lineAt, xAt, yAt, momentsOn };
 })();
