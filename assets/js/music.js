@@ -105,19 +105,22 @@
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
         try { ctx = new AC({ latencyHint: 'interactive' }); } catch (e) { try { ctx = new AC(); } catch (e2) { return null; } }
-        bus = ctx.createGain();
-        dry = ctx.createGain(); wet = ctx.createGain(); master = ctx.createGain();
-        const verb = ctx.createConvolver();
-        verb.buffer = impulse(2.9, 3.4);
-        const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 3.5; comp.attack.value = 0.003; comp.release.value = 0.25;
-        bus.connect(dry); dry.connect(master);
-        bus.connect(verb); verb.connect(wet); wet.connect(master);
-        master.connect(comp); comp.connect(ctx.destination);
+        ({ bus, dry, wet, master } = chain(ctx, impulse(ctx, 2.9, 3.4)));
         applyMix(true);
       }
       if (ctx.state === 'suspended' && !quiet) ctx.resume().catch(() => {});
       return ctx;
+    }
+
+    // notes → bus → dry + room (wet) → master → compressor → out
+    function chain(c, ir) {
+      const bus = c.createGain(), dry = c.createGain(), wet = c.createGain(), master = c.createGain(), verb = c.createConvolver(), comp = c.createDynamicsCompressor();
+      verb.buffer = ir;
+      comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 3.5; comp.attack.value = 0.003; comp.release.value = 0.25;
+      bus.connect(dry); dry.connect(master);
+      bus.connect(verb); verb.connect(wet); wet.connect(master);
+      master.connect(comp); comp.connect(c.destination);
+      return { bus, dry, wet, master };
     }
 
     // Touch browsers only allow audio after touchend/pointerup: resume + prime with a silent buffer.
@@ -133,11 +136,11 @@
     }
 
     // Generated stereo impulse response: a short pre-delay, then noise that gets darker as it decays.
-    function impulse(seconds, decay) {
-      const sr = ctx.sampleRate, len = Math.floor(sr * seconds), pre = Math.floor(sr * 0.014);
-      const buf = ctx.createBuffer(2, len, sr);
-      for (let c = 0; c < 2; c++) {
-        const d = buf.getChannelData(c);
+    function impulse(c, seconds, decay) {
+      const sr = c.sampleRate, len = Math.floor(sr * seconds), pre = Math.floor(sr * 0.014);
+      const buf = c.createBuffer(2, len, sr);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = buf.getChannelData(ch);
         let lp = 0;
         for (let i = pre; i < len; i++) {
           const t = (i - pre) / (len - pre);
@@ -324,8 +327,37 @@
       v.stopAt(Math.max(t, v.t) + 0.15);
     }
 
+    // A song's sound without playing it, for a video: notes [[seconds, key]] through the same recordings, room and
+    // compressor, `len` seconds from `from`. It is made in pieces (a phone has no memory for five minutes at once); each
+    // piece starts `RUNUP` earlier than it is kept from, so ringing notes, the room and the compressor carry over.
+    const RUNUP = 8, OFF_RATE = 44100;
+    let offRoom = null;
+    async function offline(id, notes, from, len) {
+      const bank = await load(id), inst = INST_BY_ID[id], AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const start = Math.max(0, from - RUNUP), c = new AC(2, Math.ceil((from - start + len) * OFF_RATE), OFF_RATE);
+      offRoom = offRoom || impulse(c, 2.9, 3.4);
+      const g = chain(c, offRoom), r = settings.reverb / 100;
+      g.master.gain.value = 0.8; g.wet.gain.value = r * 0.95; g.dry.gain.value = 1 - r * 0.32;
+      notes.forEach(([t, k], n) => {
+        if (t < start || t >= from + len) return;
+        // a pad's recording is picked at random on the stage; here by the note's number, so the pieces agree
+        const layers = inst.kind === 'pads' ? [[(pad => pad[n % pad.length])(inst.pads[k % inst.pads.length]), 0]] : inst.keys[k] || [];
+        for (const [f, shift] of layers) {
+          const s = bank.bufs.get(f); if (!s) continue;
+          const src = c.createBufferSource(), v = c.createGain();
+          src.buffer = s.buf; src.playbackRate.value = Math.pow(2, shift / 12);
+          v.gain.value = (inst.gain || 1) * ((inst.rec && inst.rec[f]) || 1);
+          src.connect(v); v.connect(g.bus); src.start(t - start, s.at);
+        }
+      });
+      const all = await c.startRendering(), skip = Math.round((from - start) * OFF_RATE), size = Math.round(len * OFF_RATE);
+      const out = new AudioBuffer({ numberOfChannels: 2, length: size, sampleRate: OFF_RATE });
+      for (let ch = 0; ch < 2; ch++) out.copyToChannel(all.getChannelData(ch).subarray(skip, skip + size), ch);
+      return out;
+    }
+
     const stats = { notes: 0 };
-    return { ensure, unlock, applyMix, note, kill, stats, load, ready: id => !!bankOf(id), get ctx() { return ctx; } };
+    return { offline, ensure, unlock, applyMix, note, kill, stats, load, ready: id => !!bankOf(id), get ctx() { return ctx; } };
   })();
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -464,7 +496,7 @@
   };
   const scrim = $('#scrim');
   const pills = $$('.mu-pill');
-  const drawers = { instrument: $('#drawer-instrument'), library: $('#drawer-library'), compose: $('#drawer-compose'), transcribe: $('#drawer-transcribe'), settings: $('#drawer-settings') };
+  const drawers = { instrument: $('#drawer-instrument'), library: $('#drawer-library'), compose: $('#drawer-compose'), transcribe: $('#drawer-transcribe'), export: $('#drawer-export'), settings: $('#drawer-settings') };
 
   // ── keys ────────────────────────────────────────────────────────────────
   const GLYPH = {
@@ -472,7 +504,8 @@
     diamond: '<path d="M24 10 38 24 24 38 10 24z"/>',
     root: '<path d="M24 8 40 24 24 40 8 24z"/><circle cx="24" cy="24" r="12.5"/>'
   };
-  const glyphOf = i => (i % 7 === 0 ? 'root' : (i % 7) % 2 ? 'diamond' : 'circle');
+  // as in the game: the same read from either end
+  const glyphOf = i => ({ R: 'root', D: 'diamond', C: 'circle' })['RDCDCCDRDCCDCDR'[i]];
   const keyEls = NOTE_NAMES.map((name, i) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -860,6 +893,7 @@
   const score = window.MusicScore ? window.MusicScore.create($('#score'), {
     calm: isCalm,
     onCols: n => { settings.cols = n; saveSettings(); },
+    onExport: b => openDrawer('export', b),
     onSeek: t => { P.ended = false; setPosition(t); updateTransport(); }
   }) : null;
   if (score) score.setCols(settings.cols);
@@ -896,8 +930,8 @@
     tp.open.hidden = !!s;
     tp.modes.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === P.mode)));
     if (s) {
-      const modeText = P.mode === 'practice' ? '練習' : '聆聽';
-      const state = P.ended ? (P.mode === 'practice' ? '練習完成' : '播放完畢') : P.playing ? (P.mode === 'practice' ? '練習中' : '播放中') : P.started ? '已暫停' : modeText;
+      const modeText = P.mode === 'practice' ? '演奏' : '播放';
+      const state = P.ended ? (P.mode === 'practice' ? '演奏完成' : '播放完畢') : P.playing ? (P.mode === 'practice' ? '演奏中' : '播放中') : P.started ? '已暫停' : modeText;
       tp.kicker.textContent = `${SOURCE_LABEL[s.source] || '樂譜'} · ${s.bpm} BPM · ${state}`;
       tp.title.textContent = s.name;
     } else {
@@ -913,7 +947,7 @@
     hintEl.hidden = !!practicing;
     if (practicing) return;
     let text;
-    if (s && P.mode === 'practice') text = '按下發光的鍵，練習就會開始 ✦';
+    if (s && P.mode === 'practice') text = '按下發光的鍵，演奏就會開始 ✦';
     else if (s) text = split ? '點譜上的音，就從那裡開始 ✦' : '金色光圈亮起，就是下一個音 ✦';
     else if (fineMQ.matches) text = `點一下琴鍵，或用鍵盤 ${LAYOUTS[settings.layout].keys.slice(0, 5).join(' ')}… 彈奏`;
     else text = '用手指彈奏，可以多指同時按 ✦';
@@ -992,6 +1026,7 @@
     if (name === 'library') renderLibrary();
     if (name === 'compose') updateRecUI();
     if (name === 'transcribe' && window.TranscribeUI) window.TranscribeUI.open();
+    if (name === 'export' && window.ExportUI) window.ExportUI.open();
     el.classList.add('is-open');
     scrim.classList.add('is-on');
     pills.forEach(p => p.setAttribute('aria-expanded', String(p.dataset.drawer === name)));
@@ -1086,7 +1121,7 @@
         <span class="mu-song-meta">${s.notes.length} 音 · ${fmt(songLength(s))} · ${s.bpm} BPM${s.author ? ' · ' + esc(s.author) : ''}</span>
         <span class="mu-song-acts">
           <button class="mu-act is-main" type="button" data-act="play" aria-label="播放「${name}」">${ICON.play}播放</button>
-          <button class="mu-act" type="button" data-act="practice" aria-label="練習「${name}」">${ICON.practice}練習</button>
+          <button class="mu-act" type="button" data-act="practice" aria-label="演奏「${name}」">${ICON.practice}演奏</button>
           <button class="mu-act is-icon" type="button" data-act="export" aria-label="匯出「${name}」為 JSON" title="匯出 JSON">${ICON.export}</button>
           ${s.source === 'demo' ? '' : `<button class="mu-act is-icon is-danger" type="button" data-act="delete" aria-label="刪除「${name}」" title="刪除">${ICON.trash}</button>`}
         </span>
@@ -1107,7 +1142,7 @@
       closeDrawer(false);
       loadSong(song, act === 'practice' ? 'practice' : 'listen', act === 'play');
       tp.play.focus({ preventScroll: true });
-      if (act === 'practice') toast('按下發光的鍵開始練習');
+      if (act === 'practice') toast('按下發光的鍵開始演奏');
     } else if (act === 'export') {
       download(song);
     } else if (act === 'delete') {
@@ -1323,5 +1358,10 @@
     closeDrawer(false);
     loadSong(song, 'listen', true);
   }
-  window.CandleMusic = { addSong, preview: previewSong, get audio() { return Audio.ctx; }, get notesPlayed() { return Audio.stats.notes; }, get instrument() { return settings.instrument; }, get instrumentReady() { return Audio.ready(settings.instrument); }, get state() { return { mode: P.mode, split, score: score && score.info, pos: pos(), playing: P.playing, step: P.step, song: P.song && P.song.name, hit: P.hit, miss: P.miss }; } };
+  // 導出 (music-export-ui.js): what the pictures and the video are made of
+  const videoKit = () => (P.song && {
+    song: P.song, rate: P.rate, instrument: INST_BY_ID[settings.instrument], cols: score && score.info ? score.info.cols : 4,
+    glyphs: NOTE_NAMES.map((n, i) => glyphOf(i)), pause, sound: (notes, from, len) => Audio.offline(settings.instrument, notes, from, len)
+  });
+  window.CandleMusic = { videoKit, addSong, preview: previewSong, get audio() { return Audio.ctx; }, get notesPlayed() { return Audio.stats.notes; }, get instrument() { return settings.instrument; }, get instrumentReady() { return Audio.ready(settings.instrument); }, get state() { return { mode: P.mode, split, score: score && score.info, pos: pos(), playing: P.playing, step: P.step, song: P.song && P.song.name, hit: P.hit, miss: P.miss }; } };
 })();
