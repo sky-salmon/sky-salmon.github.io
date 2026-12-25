@@ -67,7 +67,7 @@
   // ── settings ────────────────────────────────────────────────────────────
   const reduceMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
   const fineMQ = window.matchMedia('(hover: hover) and (pointer: fine)');
-  const DEFAULTS = { instrument: 'piano', labels: fineMQ.matches ? 'keys' : 'none', layout: 'qwert', volume: 80, reverb: 35, calm: null, tempo: 100 };
+  const DEFAULTS = { instrument: 'piano', labels: fineMQ.matches ? 'keys' : 'none', layout: 'qwert', volume: 80, reverb: 35, calm: null, tempo: 100, cols: null };
 
   function sanitizeSettings(raw) {
     const s = Object.assign({}, DEFAULTS);
@@ -80,6 +80,7 @@
     if (Number.isFinite(raw.reverb)) s.reverb = clamp(Math.round(raw.reverb), 0, 100);
     if (typeof raw.calm === 'boolean') s.calm = raw.calm;
     if (Number.isFinite(raw.tempo)) s.tempo = clamp(Math.round(raw.tempo / 5) * 5, 50, 150);
+    if (Number.isInteger(raw.cols)) s.cols = clamp(raw.cols, 1, 6);
     return s;
   }
   let settings = sanitizeSettings(store.get(SETTINGS_KEY, null));
@@ -477,7 +478,7 @@
     b.type = 'button';
     b.className = 'mu-key' + (ROOTS.has(i) ? ' is-root' : '');
     b.dataset.i = i;
-    b.innerHTML = `<span class="mu-key-fx" aria-hidden="true"></span><svg class="mu-glyph" viewBox="0 0 48 48" aria-hidden="true">${GLYPH[glyphOf(i)]}</svg><span class="mu-key-label" aria-hidden="true"></span>`;
+    b.innerHTML = `<span class="mu-key-fx" aria-hidden="true"></span><svg class="mu-glyph" viewBox="0 0 48 48" aria-hidden="true">${GLYPH[glyphOf(i)]}</svg><span class="mu-key-num" data-oct="${Math.floor(i / 7)}" aria-hidden="true">${i % 7 + 1}</span><span class="mu-key-label" aria-hidden="true"></span>`;
     keysEl.append(b);
     return b;
   });
@@ -800,6 +801,7 @@
     }
     updateProgress(p);
     updateHud();
+    if (split && score) score.update(p);
   }
 
   let lastTimeText = '';
@@ -851,6 +853,39 @@
     render(P.pos0); updateTransport();
   }
 
+  // ── the score beside the keys (music-score.js) ──────────────────────────
+  // Listening to a song: the numbered score on the left, the keys on the right. Playing yourself (practice, or no
+  // song): the keys grow over the score to their full size in the middle.
+  let split = false;
+  const score = window.MusicScore ? window.MusicScore.create($('#score'), {
+    calm: isCalm,
+    onCols: n => { settings.cols = n; saveSettings(); },
+    onSeek: t => { P.ended = false; setPosition(t); updateTransport(); }
+  }) : null;
+  if (score) score.setCols(settings.cols);
+  function updateView() {
+    const want = !!score && !!P.song && P.mode === 'listen';
+    if (want) { score.load(P.song); score.update(pos()); }
+    if (want === split) return;
+    split = want;
+    keysEl.getAnimations && keysEl.getAnimations().forEach(a => a.cancel());
+    const body = keysEl.parentElement;
+    body.getAnimations && body.getAnimations().forEach(x => x.cancel());
+    const a = keysEl.getBoundingClientRect(), ha = body.offsetHeight;
+    stage.classList.toggle('is-split', split);
+    if (split) { score.setCols(settings.cols); score.update(pos()); }
+    if (isCalm() || !keysEl.animate) return;
+    const b = keysEl.getBoundingClientRect(), hb = body.offsetHeight;
+    if (!a.width || !b.width) return;
+    const how = { duration: 680, easing: 'cubic-bezier(.22, .8, .24, 1)' };
+    if (Math.abs(ha - hb) > 1) body.animate([{ height: ha + 'px' }, { height: hb + 'px' }], how);   // a phone: the score sits above the keys
+    const grow = keysEl.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})` }, { transform: 'none' }], how);
+    if (!split) {
+      keysEl.classList.add('is-over');
+      grow.onfinish = grow.oncancel = () => keysEl.classList.remove('is-over');
+    }
+  }
+
   // ── transport UI ────────────────────────────────────────────────────────
   const SOURCE_LABEL = { demo: 'DEMO', import: '匯入', record: '自編', preview: '試聽' };
   function updateTransport() {
@@ -869,6 +904,7 @@
       tp.kicker.textContent = 'FREE PLAY · 自由演奏';
       tp.title.textContent = '還沒有選曲';
     }
+    updateView();
     updateHint();
   }
   function updateHint() {
@@ -878,7 +914,7 @@
     if (practicing) return;
     let text;
     if (s && P.mode === 'practice') text = '按下發光的鍵，練習就會開始 ✦';
-    else if (s) text = '金色光圈亮起，就是下一個音 ✦';
+    else if (s) text = split ? '點譜上的音，就從那裡開始 ✦' : '金色光圈亮起，就是下一個音 ✦';
     else if (fineMQ.matches) text = `點一下琴鍵，或用鍵盤 ${LAYOUTS[settings.layout].keys.slice(0, 5).join(' ')}… 彈奏`;
     else text = '用手指彈奏，可以多指同時按 ✦';
     if (hintEl.textContent !== text) hintEl.textContent = text;
@@ -1287,5 +1323,5 @@
     closeDrawer(false);
     loadSong(song, 'listen', true);
   }
-  window.CandleMusic = { addSong, preview: previewSong, get audio() { return Audio.ctx; }, get notesPlayed() { return Audio.stats.notes; }, get instrument() { return settings.instrument; }, get instrumentReady() { return Audio.ready(settings.instrument); }, get state() { return { mode: P.mode, playing: P.playing, step: P.step, song: P.song && P.song.name, hit: P.hit, miss: P.miss }; } };
+  window.CandleMusic = { addSong, preview: previewSong, get audio() { return Audio.ctx; }, get notesPlayed() { return Audio.stats.notes; }, get instrument() { return settings.instrument; }, get instrumentReady() { return Audio.ready(settings.instrument); }, get state() { return { mode: P.mode, split, score: score && score.info, pos: pos(), playing: P.playing, step: P.step, song: P.song && P.song.name, hit: P.hit, miss: P.miss }; } };
 })();
