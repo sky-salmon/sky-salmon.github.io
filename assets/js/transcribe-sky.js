@@ -16,7 +16,8 @@ const HEAD = Math.round(0.2 * SR);        // the part a press is judged by
 const SIZE = 4096;                        // transform for matching: HEAD plus the room to look around
 const LIKE = 0.6;                         // how much of what is left there a press must explain
 // what 15 fixed sounds can't explain, after two rounds and at the end. Six recordings of people playing in Sky: at most
-// 0.058 and 0.044; 22 ordinary piano recordings, where every note is struck differently: at least 0.094 and 0.077
+// 0.058 and 0.044. Of 85 ordinary piano recordings, where every note is struck differently, two short ones get below both
+// lines (0.056 and 0.063 at the end); the visitor can switch those back
 const NOT_SKY = [0.12, 0.065];
 
 class FFT {
