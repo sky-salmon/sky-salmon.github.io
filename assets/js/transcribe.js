@@ -3,12 +3,14 @@
  *   const raw = await transcribeAudio(fileOrPcm, pct => …)        // { duration, out, notes: [{ t, d, midi, amp }] } (seconds)
  *   raw.notes = await notesFrom(raw.out, 'low' | 'mid' | 'high')   // 靈敏度: re-read the model's output, no re-run
  *   const sheet = toSky(raw.notes, { fingers, transpose, octave, quantize })
- *        // { notes: [[ms, key]], bpm, t0, info: { shift, octave, keyName, tune, bass, acc, snapped, folded, dropped, ghosts, total } }
+ *        // { notes: [[ms, key]], bpm, t0, info: { shift, octave, keyName, tune, bass, acc, snapped, folded, dropped, doubled, total } }
  *
  * The recording never leaves the browser. Sky's instrument has 15 keys: the white keys from C4 to C6. The notes are
  * sorted into the tune, the bass and the accompaniment; the piece is moved to the transposition with the fewest sharps
  * and flats (a major key lands on C major, a minor key on A minor); the tune is fitted into the two octaves and the
  * rest is placed under it. Finger counts are layers: 1 = the tune, 2 = + the bass, 3 and up = + the accompaniment. */
+import { strikes, chance } from './transcribe-notes.js';
+
 export const SR = 22050;
 export const SKY_MIDI = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84];
 const WHITE = new Set([0, 2, 4, 5, 7, 9, 11]);
@@ -42,90 +44,31 @@ export async function runModel(input, onProgress = () => {}, opts = {}) {
   await model.evaluateModel(pcm, (f, o, c) => { frames.push(...f); onsets.push(...o); contours.push(...c); }, p => onProgress(p));
   return { frames, onsets, contours, duration: pcm.length / SR, backend: tf.getBackend() };
 }
-// Notes from the model's output. How sure the model is of a note's onset depends on the recording: a loud, clean
-// one gives most real notes an onset above 0.8, a soft home recording with pedal and room sound often under 0.6. So the
-// onset threshold follows the recording: a share (by 靈敏度) of `sure`, the 90th percentile of the onset peaks of all
-// candidate notes. Every note needs its own onset — basic-pitch's "melodia trick" (turning leftover ringing into notes)
-// stays off: on a piano that is mostly the pedal and the strings' overtones. Then `tidy` drops the doubles and
-// overtones a lower threshold lets in. A note needs to ring 5 frames (58 ms): 11 lost real fast and soft notes.
-// (Tuned on 34 rendered piano clips with known notes, clean to soft.)
-export const LEVELS = { low: { k: 0.8, lo: 0.5, hi: 0.75 }, mid: { k: 0.72, lo: 0.45, hi: 0.65 }, high: { k: 0.62, lo: 0.4, hi: 0.6 } };
-function onsetPeak(onsets, f0, k) {
-  let p = 0;
-  for (let f = Math.max(0, f0 - 2); f <= Math.min(onsets.length - 1, f0 + 2); f++) p = Math.max(p, onsets[f][k]);
-  return p;
-}
-// A light Gaussian blur along time (σ = 1 frame, 12 ms) of the model's output before notes are read: a note's onset or
-// ringing that flickers for a frame no longer makes a second note or a stray one (noise 5 → 3 %). Only for a clear
-// recording (sure ≥ 0.85): in a soft one it also smooths away real quiet notes (the first test song lost 76 of 593).
-function blurTime(m, sig = 1) {
-  const R = Math.ceil(sig * 3), k = [];
-  for (let i = -R; i <= R; i++) k.push(Math.exp(-i * i / (2 * sig * sig)));
-  const ks = k.reduce((a, b) => a + b, 0), n = m.length, w = n ? m[0].length : 0, out = new Array(n);
-  for (let t = 0; t < n; t++) {
-    const row = new Float32Array(w);
-    for (let i = -R; i <= R; i++) { const src = m[Math.min(n - 1, Math.max(0, t + i))], kk = k[i + R] / ks; for (let j = 0; j < w; j++) row[j] += src[j] * kk; }
-    out[t] = Array.from(row);
+// Notes from the model's output: every strike it hears is judged on its own (transcribe-notes.js) and kept when it is
+// likely enough to be a note that was played; 靈敏度 is how likely. basic-pitch's own reading (one onset height for all
+// notes, plus rules against overtones) lost tune notes over held chords. A note rings until its key is struck again or
+// the model has heard it under RING for 0.13 s.
+export const LEVELS = { low: 0.65, mid: 0.5, high: 0.35 };
+const RING = 0.3, GONE = 11;
+export async function notesFrom(out, level = 'mid') {
+  const { noteFramesToTime } = await lib;
+  if (!out.strikes) out.strikes = strikes(out).map(({ i, k, on, x }) => ({ i, k, on, p: chance(x) }));
+  const least = LEVELS[level] ?? LEVELS.mid, kept = out.strikes.filter(c => c.p >= least), next = new Map(), ev = [];
+  for (let j = kept.length - 1; j >= 0; j--) {   // from the end, so the key's next strike is known
+    const { i, k } = kept[j], stop = next.get(k) ?? out.frames.length;
+    let e = i + 1, quiet = 0, amp = 0;
+    for (; e < stop && quiet < GONE; e++) quiet = out.frames[e][k] < RING ? quiet + 1 : 0;
+    e = Math.max(i + 5, e - quiet);
+    for (let f = i; f < e; f++) amp += (out.frames[f] ? out.frames[f][k] : 0) / (e - i);
+    next.set(k, i);
+    ev.push({ startFrame: i, durationFrames: e - i, pitchMidi: k + 21, amplitude: amp });
   }
-  return out;
-}
-export async function notesFrom(out, level = 'mid', opts = {}) {
-  const { outputToNotesPoly, noteFramesToTime } = await lib;
-  if (out.sure == null) {
-    const peaks = outputToNotesPoly(out.frames, out.onsets, 0.3, 0.3, 7, true, null, null, false).map(e => onsetPeak(out.onsets, e.startFrame, e.pitchMidi - 21)).sort((a, b) => a - b);
-    out.sure = peaks.length ? peaks[Math.floor(peaks.length * 0.9)] : 0.9;
-  }
-  if (!out.soft && out.sure < 0.85) out.soft = { frames: out.frames, onsets: out.onsets };
-  if (!out.soft) {   // blurred once; the onsets scaled back to their old peak so the thresholds keep their meaning
-    const on = blurTime(out.onsets), top = m => m.reduce((a, r) => Math.max(a, ...r), 0), g = top(out.onsets) / (top(on) || 1);
-    out.soft = { frames: blurTime(out.frames), onsets: on.map(r => r.map(v => v * g)) };
-  }
-  const read = (on, fr, len) => outputToNotesPoly(out.soft.frames, out.soft.onsets, on, fr, len, true, null, null, false);
-  const L = LEVELS[level] || LEVELS.mid;
-  const th = opts.onsetThresh ?? Math.max(L.lo, Math.min(L.hi, L.k * out.sure));
-  const toNotes = ev => noteFramesToTime(ev).map((n, i) => ({ t: n.startTimeSeconds, d: n.durationSeconds, midi: n.pitchMidi, amp: n.amplitude,
-    on: onsetPeak(out.soft.onsets, ev[i].startFrame, ev[i].pitchMidi - 21) })).sort((a, b) => a.t - b.t || b.midi - a.midi);
-  const len = opts.minNoteLen ?? 5;
-  const main = toNotes(read(th, opts.frameThresh ?? Math.max(0.3, th - 0.2), len));
-  return tidy(opts.weak === false ? main : withWeak(main, toNotes(read(th, 0.3, len))));
-}
-// Notes with a clear onset whose ringing the model hears only faintly (between 0.3 and the frame threshold): mostly an
-// overtone of a note sounding then, or the same key again — but those that are neither are mostly real (a soft note
-// under a louder chord), so they are added back.
-export function withWeak(main, wide) {
-  const same = (a, b) => a.midi === b.midi && Math.abs(a.t - b.t) < 0.03;
-  const add = wide.filter(x => !main.some(m => same(m, x)) && !wide.some(m => m !== x && (
-    (m.midi === x.midi && Math.abs(m.t - x.t) < 0.3)
-    || ([12, 19, 24, 28].includes(x.midi - m.midi) && m.t <= x.t + 0.05 && x.t <= m.t + m.d + 0.05))));
-  return main.concat(add).sort((a, b) => a.t - b.t || b.midi - a.midi);
-}
-// Reading at a lower threshold also lets in the same key heard twice (a late second onset, or the pedal ringing on
-// read as a new strike) and quiet overtones over a ringing note. Each has a much weaker onset than the real note
-// next to it (`on`: the onset peak each note starts from), so dropped are: the same key again within 0.3 s with under
-// 85 % of the first one's onset, or right after it stopped with under 60 %; and an octave / octave + fifth / two
-// octaves over a note struck at most 0.15 s before, with a weaker onset and a quieter tone (an overtone rings with
-// its string's attack — a tune note a twelfth over a held bass a beat later is real).
-const OVER = new Set([12, 19, 24, 28]);
-export function tidy(notes, t = {}) {
-  const T = Object.assign({ dup: 0.85, ring: 0.6, over: 0.8, overWin: 0.15 }, t), keep = notes.map(() => true);
-  for (let i = 0; i < notes.length; i++) {
-    const x = notes[i];
-    for (let j = i - 1; j >= 0 && x.t - notes[j].t < 3; j--) {
-      const m = notes[j];
-      if (!keep[j]) continue;
-      if (m.midi === x.midi && ((x.t - m.t < 0.3 && x.on < T.dup * m.on) || (x.t - (m.t + m.d) < 0.1 && x.on < T.ring * m.on))) { keep[i] = false; break; }
-      if (m.midi < x.midi && OVER.has(x.midi - m.midi) && x.t - m.t <= T.overWin && x.on < T.over * m.on && x.amp < m.amp) { keep[i] = false; break; }
-    }
-    for (let j = i + 1; keep[i] && j < notes.length && notes[j].t - x.t <= 0.05; j++) {
-      const m = notes[j];
-      if (m.midi < x.midi && OVER.has(x.midi - m.midi) && x.on < T.over * m.on && x.amp < m.amp) keep[i] = false;
-    }
-  }
-  return notes.filter((_, i) => keep[i]);
+  return noteFramesToTime(ev).map(n => ({ t: n.startTimeSeconds, d: n.durationSeconds, midi: n.pitchMidi, amp: n.amplitude }))
+    .sort((a, b) => a.t - b.t || b.midi - a.midi);
 }
 export async function transcribeAudio(input, onProgress = () => {}, opts = {}) {
   const out = await runModel(input, onProgress, opts);
-  return { duration: out.duration, backend: out.backend, out, notes: await notesFrom(out, opts.level || 'mid', opts) };
+  return { duration: out.duration, backend: out.backend, out, notes: await notesFrom(out, opts.level || 'mid') };
 }
 
 // beat length (seconds) from the onsets: autocorrelation of an onset train, 60–180 BPM. The densest steady pulse
@@ -158,18 +101,17 @@ function beatOf(times) {
 // then the accompaniment from the top down); no limit keeps everything.
 // The accompaniment is always placed under the tune: Sky has only two octaves, and a left hand folded up into the
 // tune's octave is what makes a sheet sound muddy.
-const OVERTONES = new Set([12, 19, 24, 28]);   // octave, octave + fifth, two octaves, two octaves + third
-const GHOST = 0.6;                             // an overtone heard as a note is quieter than the string it rings on
-// notes starting together (within 50 ms) where the upper one sits on an overtone of a louder lower one: the string
-// ringing, not a key (a real octave doubling is played about as loud as the note under it)
-function dropGhosts(notes, ratio = GHOST) {
-  const amp = n => n.amp ?? 0.5;
-  return notes.filter((n, i) => {
-    for (let j = i - 1; j >= 0 && n.t - notes[j].t <= 0.05; j--) if (isGhost(n, notes[j])) return false;
-    for (let j = i + 1; j < notes.length && notes[j].t - n.t <= 0.05; j++) if (isGhost(n, notes[j])) return false;
-    return true;
+// A tune played in octaves (C5 and C6 together): both land on the same keys in Sky, and a line that takes now one, now
+// the other jumps up and down an octave. From C5 up the lower one is the tune's note and the upper one is folded into it.
+const DOUBLE = 72;
+function foldDoubles(notes) {
+  const upper = new Map();
+  notes.forEach((n, i) => {
+    if (n.midi < DOUBLE) return;
+    for (let j = i - 1; j >= 0 && n.t - notes[j].t <= 0.05; j--) if (notes[j].midi === n.midi + 12) upper.set(notes[j], n);
+    for (let j = i + 1; j < notes.length && notes[j].t - n.t <= 0.05; j++) if (notes[j].midi === n.midi + 12) upper.set(notes[j], n);
   });
-  function isGhost(n, m) { return m.midi < n.midi && OVERTONES.has(Math.round(n.midi) - Math.round(m.midi)) && amp(n) < amp(m) * ratio; }
+  return upper;
 }
 // onset groups: notes starting within CHORD_S of the group's first note → group index per note
 function groupIds(notes) {
@@ -357,10 +299,10 @@ function arrange(items, level, inst = {}) {
 export function toSky(notesIn, opts = {}) {
   const fingers = opts.fingers || 0;                       // 0 = no limit
   const all = notesIn.filter(n => n.midi >= 21 && n.midi <= 108).slice().sort((a, b) => a.t - b.t || b.midi - a.midi);
-  const notes = opts.ghosts === false ? all : dropGhosts(all, opts.ghostRatio);
-  const stats = { snapped: 0, folded: 0, dropped: 0, ghosts: all.length - notes.length, total: all.length, merged: 0, tune: 0, bass: 0, acc: 0, thinned: 0 };
+  const doubles = foldDoubles(all), notes = all.filter(n => !doubles.has(n));
+  const stats = { snapped: 0, folded: 0, dropped: 0, doubled: doubles.size, total: all.length, merged: 0, tune: 0, bass: 0, acc: 0, thinned: 0 };
   const fate = opts.trace ? new Map() : null, mark = (n, f) => { if (fate) fate.set(n, f); };
-  if (fate) { const kept = new Set(notes); all.forEach(n => { if (!kept.has(n)) mark(n, 'ghost'); }); }
+  doubles.forEach((_, n) => mark(n, 'octave-double'));
   if (!notes.length) return { notes: [], bpm: 120, t0: 0, info: Object.assign({ shift: 0, autoShift: 0, octave: 0, keyName: '', steps: 0 }, stats) };
   // who plays what
   const tuneIdx = findTune(notes, opts.tuneWeights);
@@ -431,8 +373,9 @@ export function toSky(notesIn, opts = {}) {
     const kept = new Set(arrange(items, opts.simplify, opts.instrument));
     for (let j = items.length - 1; j >= 0; j--) if (!kept.has(items[j])) { const it = items[j]; stats[it.pr === 1 ? 'bass' : 'acc']--; stats.thinned++; mark(it.n, 'simplified'); items.splice(j, 1); }
   }
-  // moments: notes within 70 ms are played together, and a left hand up to 100 ms ahead of the tune joins its chord (at
-  // the tune's time); a key already struck in the last 150 ms by another voice is not struck again
+  // moments: notes within 70 ms (or no later than a chord that moved to the tune's time) are played together, and a left
+  // hand up to 100 ms ahead of the tune joins its chord (at the tune's time); a key already struck in the last 150 ms by
+  // another voice is not struck again
   let steps = [];
   const lastHit = new Map();
   items.forEach(it => {
@@ -440,7 +383,7 @@ export function toSky(notesIn, opts = {}) {
     if (it.pr > 0 && h != null && it.t - h < (opts.rehit ?? 0.1)) { stats.merged++; mark(it.n, 'same-key-150ms'); return; }
     lastHit.set(it.x, it.t);
     const s = steps[steps.length - 1];
-    if (s && it.t - s.t0 <= (it.pr === 0 && !s.tuned ? 0.1 : 0.07)) { s.items.push(it); if (it.pr === 0 && !s.tuned) { s.t = it.t; s.tuned = true; } }
+    if (s && (it.t <= s.t || it.t - s.t0 <= (it.pr === 0 && !s.tuned ? 0.1 : 0.07))) { s.items.push(it); if (it.pr === 0 && !s.tuned) { s.t = it.t; s.tuned = true; } }
     else steps.push({ t: it.t, t0: it.t, items: [it], tuned: it.pr === 0 });
   });
   steps = steps.map(s => {
