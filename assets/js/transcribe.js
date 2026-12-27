@@ -12,6 +12,7 @@
 import { strikes, chance } from './transcribe-notes.js';
 import { readSky } from './transcribe-sky.js';
 import { findChords, accompany } from './transcribe-chords.js';
+import { joinBand } from './transcribe-voice.js';
 
 export const SR = 22050;
 export const SKY_MIDI = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84];
@@ -86,6 +87,40 @@ export async function sheetFromSky(pcm, raw, opts = {}) {
 export async function transcribeAudio(input, onProgress = () => {}, opts = {}) {
   const out = await runModel(input, onProgress, opts);
   return { duration: out.duration, backend: out.backend, out, notes: await notesFrom(out, opts.level || 'mid') };
+}
+
+// A song with singing: the voice is taken out (transcribe-voice-worker.js) and becomes the tune, the pitch model reads the band alone.
+//   const song = await transcribeSong(file, (stage, p) => …)   // stage: model, split, voice, band; { out, notes, sung, beat, level }, sung empty when nobody sings
+//   const sheet = songSheet(song, opts)                        // opts as for toSky; quantize: false keeps the times it was sung at
+// level: how loud the voice is against everything (dB). Singing: −5 and up; piano pieces and people playing in Sky: −19 and down
+export const NO_VOICE = -12;
+export async function transcribeSong(file, onProgress = () => {}, opts = {}) {
+  const data = await file.arrayBuffer(), RATE = 44100;
+  const buf = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(data);      // (decodes to the context's own rate)
+  if (buf.duration > 60 * (opts.maxMinutes || 8)) throw Object.assign(new Error('recording too long'), { code: 'too-long' });
+  const left = buf.getChannelData(0).slice(), right = buf.numberOfChannels > 1 ? buf.getChannelData(1).slice() : left.slice();
+  const worker = new Worker(new URL('transcribe-voice-worker.js', import.meta.url), { type: 'module' });
+  let r;
+  try {
+    r = await new Promise((done, fail) => {
+      worker.onmessage = ({ data: m }) => { if (m.error) fail(new Error(m.error)); else if (m.stage) onProgress(m.stage, m.p); else done(m); };
+      worker.onerror = e => fail(new Error(e.message || 'worker'));
+      worker.postMessage({ left, right }, [left.buffer, right.buffer]);
+    });
+  } finally { worker.terminate(); }
+  if (r.level <= NO_VOICE || r.sung.length < 8) return { sung: [], level: r.level };          // nobody sings
+  const out = await runModel(r.rest, p => onProgress('band', p), opts);
+  return { duration: out.duration, backend: out.backend, out, notes: await notesFrom(out, opts.level || 'mid'), sung: r.sung, beat: r.beat, level: r.level };
+}
+export function songSheet({ sung, notes, beat }, opts = {}) {
+  const rough = sung.map(n => ({ ...n, voice: true })).concat(notes).sort((a, b) => a.t - b.t || b.midi - a.midi);
+  const auto = toSky(rough, { fingers: 1 }).info.autoShift, shift = auto + (opts.nudge || 0), chords = findChords(rough, i => !!rough[i].voice);
+  const all = joinBand(sung, notes, { beat, shift, chords, findTune: list => findTune(list, opts.tuneWeights), snap: opts.quantize !== false });
+  const sheet = toSky(all, { ...opts, transpose: shift, quantize: false });
+  sheet.info.autoShift = auto; sheet.info.sung = all.filter(n => n.voice).length;
+  // the beat is known: the tempo is the one of its multiples nearest to what the sheet sounds like
+  if (beat.ok) sheet.bpm = Math.round([1, 2, 4, 8].map(k => 60 / (beat.step * k)).reduce((a, b) => (Math.abs(Math.log(b / sheet.bpm)) < Math.abs(Math.log(a / sheet.bpm)) ? b : a)));
+  return sheet;
 }
 
 // beat length (seconds) from the onsets: autocorrelation of an onset train, 60–180 BPM. The densest steady pulse
@@ -319,13 +354,14 @@ function arrange(items, level, inst = {}) {
 export function toSky(notesIn, opts = {}) {
   const fingers = opts.fingers || 0;                       // 0 = no limit
   const all = notesIn.filter(n => n.midi >= 21 && n.midi <= 108).slice().sort((a, b) => a.t - b.t || b.midi - a.midi);
-  const doubles = foldDoubles(all), notes = all.filter(n => !doubles.has(n));
+  const sung = all.some(n => n.voice);                     // the tune is given (songSheet): nothing to find, and no octave of it to fold
+  const doubles = sung ? new Map() : foldDoubles(all), notes = all.filter(n => !doubles.has(n));
   const stats = { snapped: 0, folded: 0, dropped: 0, doubled: doubles.size, total: all.length, merged: 0, tune: 0, bass: 0, acc: 0, thinned: 0 };
   const fate = opts.trace ? new Map() : null, mark = (n, f) => { if (fate) fate.set(n, f); };
   doubles.forEach((_, n) => mark(n, 'octave-double'));
   if (!notes.length) return { notes: [], bpm: 120, t0: 0, info: Object.assign({ shift: 0, autoShift: 0, octave: 0, keyName: '', steps: 0 }, stats) };
   // who plays what
-  const tuneIdx = findTune(notes, opts.tuneWeights);
+  const tuneIdx = sung ? new Set(notes.map((n, i) => (n.voice ? i : -1)).filter(i => i >= 0)) : findTune(notes, opts.tuneWeights);
   const loRef = around(notes, 0.1), { id } = groupIds(notes);
   const low = []; notes.forEach((n, i) => { if (low[id[i]] == null || n.midi < notes[low[id[i]]].midi) low[id[i]] = i; });
   const tuneList = [...tuneIdx].sort((a, b) => a - b).map(i => notes[i]);

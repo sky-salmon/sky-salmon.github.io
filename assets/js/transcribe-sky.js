@@ -20,7 +20,7 @@ const LIKE = 0.6;                         // how much of what is left there a pr
 // lines (0.056 and 0.063 at the end); the visitor can switch those back
 const NOT_SKY = [0.12, 0.065];
 
-class FFT {
+export class FFT {
   constructor(n) {
     this.n = n; this.cos = new Float64Array(n / 2); this.sin = new Float64Array(n / 2); this.rev = new Uint32Array(n);
     for (let i = 0; i < n / 2; i++) { this.cos[i] = Math.cos(2 * Math.PI * i / n); this.sin[i] = Math.sin(2 * Math.PI * i / n); }
