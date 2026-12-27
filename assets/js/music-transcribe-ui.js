@@ -1,4 +1,5 @@
-/* sky-salmon — 樂譜 page, 「轉譜」 drawer: a piano recording becomes a Sky sheet (assets/js/transcribe.js).
+/* sky-salmon — 樂譜 page, 「轉譜」 drawer: a recording becomes a Sky sheet (assets/js/transcribe.js). Two ways in: 無人聲 (piano,
+ * instruments, someone playing in Sky) and 有人聲 (a song: the voice is taken out and becomes the tune).
  * A restricted feature, "transcribe": open to everyone, approved accounts or listed emails as the admins set it in
  * admin.html → 權限 (access.js asks). The recording is read in the browser; nothing is uploaded.
  * The sheet goes into the songbook through window.CandleMusic (music.js). */
@@ -24,7 +25,11 @@
   let gate = { code: 'loading' }, busy = false, mod = null;
   // job: the file being read and what came out of it; opts: what the visitor picked
   let job = null;
-  const opts = { source: 'piano', fingers: 2, nudge: 0, quantize: false, sensitivity: 'mid', simplify: 1 };
+  const HANDS = [['piano', '照原曲'], ['sky', '重編']];
+  const opts = { source: 'piano', hand: 'piano', fingers: 2, nudge: 0, quantize: false, sensitivity: 'mid', simplify: 1 };
+  // what each way in starts with: a song sounds best with the left hand rearranged and the voice on the band's beat
+  const START = { plain: { hand: 'piano', fingers: 2, quantize: false }, song: { hand: 'sky', fingers: 3, quantize: true } }, mine = { plain: null, song: null };
+  const STAGES = { model: '下載人聲模型中', split: '分離人聲中', voice: '聽旋律中', band: '辨識伴奏中' };
   let sheet = null;
   // the instrument the sheet is arranged for: the one chosen on the stage (music.js), with how long its notes ring
   // and how low it sits (music-instruments.js), so a violin or a cello gets less accompaniment than a glockenspiel
@@ -72,14 +77,14 @@
     }[gate.code] || '';
     return `<div class="tr-lock">${html}</div>`;
   }
+  const entry = (kind, title, note, icon) => `<div class="dropzone mu-drop tr-entry" id="tr-zone-${kind}" role="button" tabindex="0">
+        <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span><b>${title}</b><small>${note}</small></span></div>
+      <input type="file" id="tr-file-${kind}" accept="audio/*,video/*,.mp3,.m4a,.wav,.ogg,.flac,.mp4,.mov" hidden>`;
   function pickHTML() {
-    return `<div class="dropzone mu-drop" id="tr-zone" role="button" tabindex="0" aria-describedby="tr-help">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6.2l10-2.2v11.4"/><circle cx="6.6" cy="18" r="2.4"/><circle cx="16.6" cy="15.4" r="2.4"/></svg>
-        <span><b>選擇或拖放鋼琴錄音</b><small id="tr-help">mp3 / m4a / wav / mp4，8 分鐘以內</small></span>
-      </div>
-      <input type="file" id="tr-file" accept="audio/*,video/*,.mp3,.m4a,.wav,.ogg,.flac,.mp4,.mov" hidden>
-      <p class="hint">別人在光遇裡彈的影片會自動認出來，照原本按的鍵轉成譜。其他錄音以鋼琴獨奏、旋律清楚的效果最好；有人聲或鼓的原曲會比較亂。檔案只在你的瀏覽器裡處理，不會上傳。</p>
-      <p class="hint tr-acc">準確度參考：用 84 段已知每個音的鋼琴測試錄音試過（從乾淨的到像在家用手機錄的都有），2 指樂譜約有 <b>${ACC.mid.tune[2]}%</b> 的旋律音，多出來的雜音約 ${ACC.mid.noise[2]}%。測試錄音是電腦合成的；有人聲或其他樂器的原曲通常會差一些。</p>`;
+    return `<div class="tr-entries">${entry('plain', '無人聲', '鋼琴、純音樂、光遇演奏', '<path d="M9 18V6.2l10-2.2v11.4"/><circle cx="6.6" cy="18" r="2.4"/><circle cx="16.6" cy="15.4" r="2.4"/>')}
+      ${entry('song', '有人聲', '有人唱的歌，歌聲變成旋律', '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>')}</div>
+      <p class="hint">mp3 / m4a / wav / mp4，8 分鐘以內。檔案只在你的瀏覽器裡處理，不會上傳。</p>
+      <p class="hint">「有人聲」第一次要下載約 35 MB，處理也比較久，建議用電腦。</p>`;
   }
   function workHTML() {
     const pct = Math.round((job.progress || 0) * 100);
@@ -102,6 +107,23 @@
         <button type="button" class="btn" data-tr-act="save"${n ? '' : ' disabled'}>存進樂譜庫</button>
         <button type="button" class="text-link" data-tr-act="again">換一個檔案</button></div>`;
   }
+  function songHTML() {
+    const i = sheet.info, n = sheet.notes.length;
+    return `<p class="tr-file mono">${esc(job.name)}</p>
+      <p class="tr-sum">歌聲當旋律，共 <b>${i.sung}</b> 個音。原曲約為 <b>${esc(i.keyName)}</b>，${moved(i.shift)}後放進光遇的 15 個鍵。</p>
+      <h3 class="mu-d-label">伴奏</h3>${seg('hand', HANDS, opts.hand)}
+      <h3 class="mu-d-label">手指數 <small>同一時間最多按幾個鍵</small></h3>${seg('fingers', FINGERS, opts.fingers)}
+      <h3 class="mu-d-label">精簡度 <small>伴奏留多少</small></h3>${seg('simple', SIMPLE, opts.simplify)}
+      <h3 class="mu-d-label">移調</h3>${nudgeHTML()}
+      ${job.raw.beat.ok ? `<h3 class="mu-d-label">節奏</h3>${seg('quantize', [[1, `對齊拍子<small>約 ${sheet.bpm} BPM</small>`], [0, '照唱的時間']], opts.quantize ? 1 : 0)}` : '<p class="hint">這首的速度忽快忽慢，照唱的時間轉。</p>'}
+      ${rollSVG(sheet.notes)}
+      <p class="hint">${n} 個音、${i.steps} 個時間點。</p>
+      ${saveHTML(n)}`;
+  }
+  const moved = n => (n === 0 ? '不用移調' : `移調 ${n > 0 ? '+' : ''}${n} 半音`);
+  const nudgeHTML = () => `<div class="tr-row"><button type="button" class="btn" data-tr-nudge="-1" aria-label="降半音">−</button>
+        <span class="tr-shift">${opts.nudge ? `自動 ${opts.nudge > 0 ? '+' : ''}${opts.nudge}` : '自動（升降音最少）'}</span>
+        <button type="button" class="btn" data-tr-nudge="1" aria-label="升半音">＋</button></div>`;
   const sourceHTML = () => `<h3 class="mu-d-label">來源</h3>${seg('source', SOURCE, opts.source)}`;
   // someone playing in Sky: the keys as they were pressed, so there is nothing to choose
   function skyHTML() {
@@ -110,20 +132,19 @@
       ${rollSVG(sheet.notes)}${saveHTML(sheet.notes.length)}`;
   }
   function resultHTML() {
+    if (job.kind === 'song') return songHTML();
     if (opts.source === 'sky') return skyHTML();
     const i = sheet.info, n = sheet.notes.length;
-    const shiftTxt = i.shift === 0 ? '不用移調' : `移調 ${i.shift > 0 ? '+' : ''}${i.shift} 半音`;
-    return `<p class="tr-file mono">${esc(job.name)}</p>${sourceHTML()}
-      <p class="tr-sum">聽到 <b>${i.total}</b> 個音，其中旋律 <b>${i.tune}</b> 個。原曲約為 <b>${esc(i.keyName)}</b>，${shiftTxt}後放進光遇的 15 個鍵。</p>
+    return `${job.note ? `<p class="status">${esc(job.note)}</p>` : ''}<p class="tr-file mono">${esc(job.name)}</p>${sourceHTML()}
+      <p class="tr-sum">聽到 <b>${i.total}</b> 個音，其中旋律 <b>${i.tune}</b> 個。原曲約為 <b>${esc(i.keyName)}</b>，${moved(i.shift)}後放進光遇的 15 個鍵。</p>
+      <h3 class="mu-d-label">伴奏</h3>${seg('hand', HANDS, opts.hand)}
+      ${opts.hand === 'sky' ? '<p class="hint">照原曲的和弦和底音，改成光遇玩家常用的配法：低音兩個鍵一組。旋律不變。</p>' : ''}
       <h3 class="mu-d-label">手指數 <small>同一時間最多按幾個鍵</small></h3>${seg('fingers', FINGERS, opts.fingers)}
-      <p class="hint tr-acc"><b>${LAYERS[opts.fingers]}</b>。測試錄音上約有 ${ACC[opts.sensitivity].tune[opts.fingers]}% 的旋律音、雜音約 ${ACC[opts.sensitivity].noise[opts.fingers]}%${opts.sensitivity === 'high' ? '（「高」會多聽出雜音，漏了很多音時再用）' : ''}。</p>
+      <p class="hint tr-acc"><b>${LAYERS[opts.fingers]}</b>。測試錄音上約有 ${ACC[opts.sensitivity].tune[opts.fingers]}% 的旋律音${opts.hand === 'sky' ? '' : `、雜音約 ${ACC[opts.sensitivity].noise[opts.fingers]}%`}${opts.sensitivity === 'high' ? '（「高」會多聽出雜音，漏了很多音時再用）' : ''}。</p>
       <h3 class="mu-d-label">精簡度 <small>光遇的鍵一樣大聲又會一直響，伴奏容易變吵</small></h3>${seg('simple', SIMPLE, opts.simplify)}
-      <p class="hint">${['伴奏全部保留。', '旋律全部保留（包括旋律裡往下跑的音）；伴奏本來就不快的（八分音符的分解和弦、反覆的伴奏句）完整保留，伴奏太快（每秒超過 4 個音）的段落每拍只留一組；同一個鍵不連續重按，前面的音還在響時不再加伴奏。', '旋律全部保留；伴奏每拍最多留一組，挑落在拍點上的，低音優先，更清爽。'][opts.simplify]}</p>
-      ${opts.simplify ? `<p class="hint tr-inst">${instNote(job.inst)}</p>` : ''}
-      <h3 class="mu-d-label">移調</h3>
-      <div class="tr-row"><button type="button" class="btn" data-tr-nudge="-1" aria-label="降半音">−</button>
-        <span class="tr-shift">${opts.nudge ? `自動 ${opts.nudge > 0 ? '+' : ''}${opts.nudge}` : '自動（升降音最少）'}</span>
-        <button type="button" class="btn" data-tr-nudge="1" aria-label="升半音">＋</button></div>
+      <p class="hint">${(opts.hand === 'sky' ? ['兩組之間，原曲的伴奏音放得下就留。', '旋律休息時，補一點原曲的伴奏音。', '低音按得更少，中間不補音。'] : ['伴奏全部保留。', '旋律全部保留（包括旋律裡往下跑的音）；伴奏本來就不快的（八分音符的分解和弦、反覆的伴奏句）完整保留，伴奏太快（每秒超過 4 個音）的段落每拍只留一組；同一個鍵不連續重按，前面的音還在響時不再加伴奏。', '旋律全部保留；伴奏每拍最多留一組，挑落在拍點上的，低音優先，更清爽。'])[opts.simplify]}</p>
+      ${opts.simplify && opts.hand !== 'sky' ? `<p class="hint tr-inst">${instNote(job.inst)}</p>` : ''}
+      <h3 class="mu-d-label">移調</h3>${nudgeHTML()}
       <h3 class="mu-d-label">節奏</h3>${seg('quantize', [[0, '照原本的時間'], [1, `對齊拍子<small>約 ${sheet.bpm} BPM</small>`]], opts.quantize ? 1 : 0)}
       <h3 class="mu-d-label">靈敏度 <small>越高聽到越多音，也越容易多出雜音</small></h3>${seg('sens', SENS, opts.sensitivity)}
       ${rollSVG(sheet.notes)}
@@ -133,17 +154,20 @@
   function render() {
     if (!gate.ok) { body.innerHTML = lockHTML(); return; }
     body.innerHTML = !job ? pickHTML() : job.raw ? resultHTML() : job.error ? `<p class="status is-error">${esc(job.error)}</p>${pickHTML()}` : workHTML();
-    const zone = $('#tr-zone'), file = $('#tr-file');
-    if (zone && window.Site && window.Site.bindDropzone) window.Site.bindDropzone(zone, file, f => start(f));
-    else if (zone) { zone.addEventListener('click', () => file.click()); file.addEventListener('change', () => file.files[0] && start(file.files[0])); }
+    ['plain', 'song'].forEach(kind => {
+      const zone = $('#tr-zone-' + kind), file = $('#tr-file-' + kind); if (!zone) return;
+      if (window.Site && window.Site.bindDropzone) window.Site.bindDropzone(zone, file, f => start(f, kind));
+      else { zone.addEventListener('click', () => file.click()); file.addEventListener('change', () => file.files[0] && start(file.files[0], kind)); }
+    });
   }
   // the model ran once (job.raw.out); 靈敏度 re-reads its notes, everything else only re-arranges them
   async function reread() { job.raw.notes = await mod.notesFrom(job.raw.out, opts.sensitivity); }
   function rebuild() {
     if (opts.source === 'sky') { sheet = job.sky; return; }
     job.inst = stageInstrument();
+    if (job.kind === 'song') { sheet = mod.songSheet(job.raw, { fingers: opts.fingers, quantize: opts.quantize, nudge: opts.nudge, simplify: opts.simplify, hand: opts.hand, instrument: job.inst }); return; }
     const auto = mod.toSky(job.raw.notes, { fingers: opts.fingers }).info.autoShift;
-    sheet = mod.toSky(job.raw.notes, { fingers: opts.fingers, quantize: opts.quantize, transpose: auto + opts.nudge, simplify: opts.simplify, instrument: job.inst });
+    sheet = mod.toSky(job.raw.notes, { fingers: opts.fingers, quantize: opts.quantize, transpose: auto + opts.nudge, simplify: opts.simplify, hand: opts.hand, instrument: job.inst });
   }
   // read as someone playing in Sky; sure: the visitor says so, whatever it sounds like
   async function readSky(sure) {
@@ -161,12 +185,28 @@
     }
     opts.source = to; rebuild(); render();
   }
-  async function start(file) {
+  // each way in keeps its own choices
+  function enter(kind) {
+    if (job && job.kind) mine[job.kind] = keep();
+    job.kind = kind; Object.assign(opts, START[kind], mine[kind] || {}, { nudge: 0, before: undefined });
+  }
+  const keep = () => ({ hand: opts.hand, fingers: opts.fingers, quantize: opts.quantize });
+  async function start(file, kind = 'plain') {
     if (!file) return;
     job = { name: file.name, title: file.name.replace(/\.[^.]+$/, '').slice(0, 60), stage: '讀取音檔中', progress: 0 };
-    opts.nudge = 0; render();
+    enter(kind); render();
     try {
       if (!mod) mod = await import(new URL('transcribe.js', HERE).href);
+      if (kind === 'song') {
+        let last = 0, was = '';
+        const song = await mod.transcribeSong(file, (stage, p) => {
+          job.stage = STAGES[stage]; job.progress = p;
+          const now = performance.now(); if (stage !== was || now - last > 200) { last = now; was = stage; render(); }
+        });
+        if (song.sung.length) { opts.source = 'piano'; job.raw = song; rebuild(); render(); return; }
+        // nobody sings in it: read it the other way
+        enter('plain'); job.note = '這段沒聽到人聲，改用「無人聲」轉。'; job.stage = '讀取音檔中'; job.progress = 0; render();
+      }
       const pcm = await mod.decodeToMono(file);
       job.stage = '載入辨識模型中'; render();
       let last = 0;
@@ -198,12 +238,14 @@
     if (d.trG) { if (!busy) gateAct(d.trG); return; }
     if (!job || !job.raw) return;
     if (d.trSource) { const name = ($('#tr-name') || {}).value; if (name != null) job.title = name; pickSource(d.trSource); return; }
-    if (d.trFingers !== undefined) opts.fingers = +d.trFingers;
+    // (two keys under the tune take three fingers)
+    if (d.trHand) { if (d.trHand !== opts.hand) { opts.hand = d.trHand; if (opts.hand === 'sky') { opts.before = opts.fingers; opts.fingers = opts.fingers === 1 || opts.fingers === 2 ? 3 : opts.fingers; } else opts.fingers = opts.before ?? opts.fingers; } }
+    else if (d.trFingers !== undefined) opts.fingers = +d.trFingers;
     else if (d.trNudge) opts.nudge = Math.max(-11, Math.min(11, opts.nudge + +d.trNudge));
     else if (d.trQuantize !== undefined) opts.quantize = d.trQuantize === '1';
     else if (d.trSimple !== undefined) opts.simplify = +d.trSimple;
     else if (d.trSens) { opts.sensitivity = d.trSens; reread().then(() => { rebuild(); render(); }); return; }
-    else if (d.trAct === 'again') { job = null; sheet = null; render(); return; }
+    else if (d.trAct === 'again') { mine[job.kind] = keep(); job = null; sheet = null; render(); return; }
     else if (d.trAct === 'preview') { window.CandleMusic.preview(song()); return; }
     else if (d.trAct === 'save') { const s = window.CandleMusic.addSong(song()); toast(s ? `已存入樂譜庫：「${s.name}」` : '存不進樂譜庫'); return; }
     else return;
@@ -219,5 +261,5 @@
       rebuild(); render();
     }
   } };
-  if (window.FIREBASE_EMULATOR) window.__transcribeTest = { start, state: () => ({ gate, job: job && { stage: job.stage, error: job.error, raw: !!job.raw }, sheet, opts }) };
+  if (window.FIREBASE_EMULATOR) window.__transcribeTest = { start, state: () => ({ gate, job: job && { stage: job.stage, error: job.error, raw: !!job.raw, kind: job.kind, note: job.note, level: job.raw && job.raw.level, beat: job.raw && job.raw.beat }, sheet, opts }) };
 })();

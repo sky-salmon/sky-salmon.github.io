@@ -564,6 +564,8 @@ body[data-page="music"] main { z-index: 2; } /* keep bottom sheets above the foo
 
 /* 轉譜 drawer (music-transcribe-ui.js) */
 #tr-body .hint { margin: 8px 0 0; font-size: 12.5px; line-height: 1.6; }
+.tr-entries { display: grid; gap: 10px; }
+.tr-entries .mu-drop { margin: 0; }
 .tr-lock { display: grid; gap: 10px; justify-items: start; padding: 14px; border-radius: 14px; border: 1px dashed var(--line-strong, rgba(255,255,255,.2)); }
 .tr-lock p { margin: 0; font-size: 13.5px; line-height: 1.6; }
 .tr-lock b { color: var(--accent); word-break: break-all; }
