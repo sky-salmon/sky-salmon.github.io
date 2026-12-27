@@ -10,6 +10,7 @@
  * and flats (a major key lands on C major, a minor key on A minor); the tune is fitted into the two octaves and the
  * rest is placed under it. Finger counts are layers: 1 = the tune, 2 = + the bass, 3 and up = + the accompaniment. */
 import { strikes, chance } from './transcribe-notes.js';
+import { readSky } from './transcribe-sky.js';
 
 export const SR = 22050;
 export const SKY_MIDI = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84];
@@ -66,6 +67,21 @@ export async function notesFrom(out, level = 'mid') {
   return noteFramesToTime(ev).map(n => ({ t: n.startTimeSeconds, d: n.durationSeconds, midi: n.pitchMidi, amp: n.amplitude }))
     .sort((a, b) => a.t - b.t || b.midi - a.midi);
 }
+// The same recording read as someone playing in Sky (transcribe-sky.js): the 15 keys as they were pressed, nothing
+// arranged, left out or moved. null when it doesn't sound like one; opts.sure reads it that way all the same.
+export async function sheetFromSky(pcm, raw, opts = {}) {
+  const { noteFramesToTime } = await lib;
+  if (!raw.out.strikes) await notesFrom(raw.out);
+  const heard = noteFramesToTime(raw.out.strikes.map(c => ({ startFrame: c.i, durationFrames: 5, pitchMidi: c.k + 21, amplitude: c.p })));
+  const r = await readSky(pcm, heard.map(n => ({ t: n.startTimeSeconds, midi: n.pitchMidi, p: n.amplitude })), opts);
+  if (!r || !r.notes.length) return null;
+  const steps = [];                                       // keys pressed within 40 ms are one chord
+  r.notes.forEach(n => { const s = steps[steps.length - 1]; if (s && n.t - s.t <= 0.04) { if (!s.keys.includes(n.k)) s.keys.push(n.k); } else steps.push({ t: n.t, keys: [n.k] }); });
+  const t0 = steps[0].t, notes = [];
+  steps.forEach(s => s.keys.forEach(k => notes.push([Math.round((s.t - t0) * 1000), k])));
+  return { notes, t0, bpm: Math.round(60 / beatOf(steps.map(s => s.t - t0))), info: { steps: steps.length, total: notes.length, shift: 60 - r.base, left: r.left } };
+}
+
 export async function transcribeAudio(input, onProgress = () => {}, opts = {}) {
   const out = await runModel(input, onProgress, opts);
   return { duration: out.duration, backend: out.backend, out, notes: await notesFrom(out, opts.level || 'mid') };

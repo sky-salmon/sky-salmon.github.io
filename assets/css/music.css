@@ -571,6 +571,7 @@ body[data-page="music"] main { z-index: 2; } /* keep bottom sheets above the foo
 .tr-progress { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; }
 .tr-progress i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .tr-sum { margin: 0 0 6px; font-size: 13.5px; line-height: 1.6; }
+.tr-seg + .tr-sum { margin-top: 12px; }
 .tr-sum b, .tr-acc b, .tr-inst b { color: var(--accent); }
 #tr-body .mu-d-label small { font-weight: 400; color: var(--muted); margin-left: 6px; font-size: 11.5px; letter-spacing: 0; }
 #tr-body .mu-d-label { white-space: nowrap; }
