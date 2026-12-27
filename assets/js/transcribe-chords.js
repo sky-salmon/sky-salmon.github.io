@@ -52,7 +52,7 @@ export const HAND = {
   pace: 0.55,                          // seconds between pairs: the beat, doubled until it is at least this
   bass: 3, start: 1.5, withTune: 1.3,  // which moment of the left hand gets the pair: its bass, a new chord, together with the tune
   steady: 3, skip: 0.4,                // how much an uneven gap costs, and each beat left out
-  sameBass: 2, slash: 0.8, root: 0.3, third: 0.6, unheard: 1.2, move: 0.12, close: 1.2,   // which pair
+  sameBass: 2, own: 0.5, slash: 0.8, root: 0.3, third: 0.6, unheard: 1.2, move: 0.12, close: 1.2,   // which pair
   quiet: 0.35, apart: 0.14,            // a single note between pairs: this long after the tune's last note, this far from any press,
   again: 0.6,                          // and this long after the left hand's last press of the same key
   ring: 0.5                            // on an instrument whose notes last, pairs come no faster than this share of its ring
@@ -94,15 +94,18 @@ export function accompany({ tune, left, chords, shift, beat, ring = 0, level = 1
   let last = null;
   moments.forEach(m => {
     if (!m.pair) return;
-    const on = m.chord, top = m.at.length ? KEY.indexOf(Math.min(...m.at.map(n => n.x))) : 15, bass = m.notes.filter(n => n.bass).map(n => pc(n.midi + shift))[0];
+    const on = m.chord, top = m.at.length ? KEY.indexOf(Math.min(...m.at.map(n => n.x))) : 15;
     // (the chord's third — is it major or minor? — once the first pair is down without it, and nothing else has played it)
     const tones = on.tones.map(x => (x + shift + 120) % 12), lacks = m.t > on.t + 0.1 && !has(on, tones[1], m.t), heard = new Set(left.filter(n => n.t >= on.t - 0.03 && n.t < on.end - 0.03).map(n => pc(n.midi + shift)));
+    // what the left hand itself plays here: its bass stays, and a note on its way between chords is pressed alone
+    const own = m.notes.map(n => ({ x: pc(n.midi + shift), bass: n.bass })).filter(n => WHITE.includes(n.x)), low = own.find(n => n.bass), passing = !low && own.length && !own.some(n => tones.includes(n.x));
+    const bass = low ? low.x : passing ? own[0].x : null;
     let pick = null;
-    for (const p in PAIRS) {
+    if (!passing) for (const p in PAIRS) {
       const [a, b] = p.split(',').map(Number), A = pc(KEY[a]), B = pc(KEY[b]);
       // (a bass outside the chord — a walking one — is pressed all the same, with a note of the chord)
       const out1 = !tones.includes(A), out2 = !tones.includes(B); if (b >= top || (out1 && out2) || (out1 && A !== bass) || (out2 && B !== bass)) continue;
-      const cost = -Math.log(PAIRS[p]) - (bass === A || bass === B ? HAND.sameBass : 0) + (out1 || out2 ? HAND.slash : 0) - (A === tones[0] || B === tones[0] ? HAND.root : 0) - (lacks && (A === tones[1] || B === tones[1]) ? HAND.third : 0)
+      const cost = -Math.log(PAIRS[p]) - (bass === A || bass === B ? HAND.sameBass : 0) - (own.some(n => n.x === A || n.x === B) ? HAND.own : 0) + (out1 || out2 ? HAND.slash : 0) - (A === tones[0] || B === tones[0] ? HAND.root : 0) - (lacks && (A === tones[1] || B === tones[1]) ? HAND.third : 0)
         + HAND.unheard * (!heard.has(A) + !heard.has(B)) + (last ? HAND.move * (Math.abs(a - last[0]) + Math.abs(b - last[1])) : 0) + (top - b === 1 ? HAND.close : 0);
       if (!pick || cost < pick.cost) pick = { cost, keys: [a, b] };
     }
