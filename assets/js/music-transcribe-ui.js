@@ -24,7 +24,8 @@
   let gate = { code: 'loading' }, busy = false, mod = null;
   // job: the file being read and what came out of it; opts: what the visitor picked
   let job = null;
-  const opts = { source: 'piano', fingers: 2, nudge: 0, quantize: false, sensitivity: 'mid', simplify: 1 };
+  const HANDS = [['piano', '照原曲'], ['sky', '重編']];
+  const opts = { source: 'piano', hand: 'piano', fingers: 2, nudge: 0, quantize: false, sensitivity: 'mid', simplify: 1 };
   let sheet = null;
   // the instrument the sheet is arranged for: the one chosen on the stage (music.js), with how long its notes ring
   // and how low it sits (music-instruments.js), so a violin or a cello gets less accompaniment than a glockenspiel
@@ -115,11 +116,13 @@
     const shiftTxt = i.shift === 0 ? '不用移調' : `移調 ${i.shift > 0 ? '+' : ''}${i.shift} 半音`;
     return `<p class="tr-file mono">${esc(job.name)}</p>${sourceHTML()}
       <p class="tr-sum">聽到 <b>${i.total}</b> 個音，其中旋律 <b>${i.tune}</b> 個。原曲約為 <b>${esc(i.keyName)}</b>，${shiftTxt}後放進光遇的 15 個鍵。</p>
+      <h3 class="mu-d-label">伴奏</h3>${seg('hand', HANDS, opts.hand)}
+      ${opts.hand === 'sky' ? '<p class="hint">照原曲的和弦和底音，改成光遇玩家常用的配法：低音兩個鍵一組。旋律不變。</p>' : ''}
       <h3 class="mu-d-label">手指數 <small>同一時間最多按幾個鍵</small></h3>${seg('fingers', FINGERS, opts.fingers)}
-      <p class="hint tr-acc"><b>${LAYERS[opts.fingers]}</b>。測試錄音上約有 ${ACC[opts.sensitivity].tune[opts.fingers]}% 的旋律音、雜音約 ${ACC[opts.sensitivity].noise[opts.fingers]}%${opts.sensitivity === 'high' ? '（「高」會多聽出雜音，漏了很多音時再用）' : ''}。</p>
+      <p class="hint tr-acc"><b>${LAYERS[opts.fingers]}</b>。測試錄音上約有 ${ACC[opts.sensitivity].tune[opts.fingers]}% 的旋律音${opts.hand === 'sky' ? '' : `、雜音約 ${ACC[opts.sensitivity].noise[opts.fingers]}%`}${opts.sensitivity === 'high' ? '（「高」會多聽出雜音，漏了很多音時再用）' : ''}。</p>
       <h3 class="mu-d-label">精簡度 <small>光遇的鍵一樣大聲又會一直響，伴奏容易變吵</small></h3>${seg('simple', SIMPLE, opts.simplify)}
-      <p class="hint">${['伴奏全部保留。', '旋律全部保留（包括旋律裡往下跑的音）；伴奏本來就不快的（八分音符的分解和弦、反覆的伴奏句）完整保留，伴奏太快（每秒超過 4 個音）的段落每拍只留一組；同一個鍵不連續重按，前面的音還在響時不再加伴奏。', '旋律全部保留；伴奏每拍最多留一組，挑落在拍點上的，低音優先，更清爽。'][opts.simplify]}</p>
-      ${opts.simplify ? `<p class="hint tr-inst">${instNote(job.inst)}</p>` : ''}
+      <p class="hint">${(opts.hand === 'sky' ? ['兩組之間，原曲的伴奏音放得下就留。', '旋律休息時，補一點原曲的伴奏音。', '低音按得更少，中間不補音。'] : ['伴奏全部保留。', '旋律全部保留（包括旋律裡往下跑的音）；伴奏本來就不快的（八分音符的分解和弦、反覆的伴奏句）完整保留，伴奏太快（每秒超過 4 個音）的段落每拍只留一組；同一個鍵不連續重按，前面的音還在響時不再加伴奏。', '旋律全部保留；伴奏每拍最多留一組，挑落在拍點上的，低音優先，更清爽。'])[opts.simplify]}</p>
+      ${opts.simplify && opts.hand !== 'sky' ? `<p class="hint tr-inst">${instNote(job.inst)}</p>` : ''}
       <h3 class="mu-d-label">移調</h3>
       <div class="tr-row"><button type="button" class="btn" data-tr-nudge="-1" aria-label="降半音">−</button>
         <span class="tr-shift">${opts.nudge ? `自動 ${opts.nudge > 0 ? '+' : ''}${opts.nudge}` : '自動（升降音最少）'}</span>
@@ -143,7 +146,7 @@
     if (opts.source === 'sky') { sheet = job.sky; return; }
     job.inst = stageInstrument();
     const auto = mod.toSky(job.raw.notes, { fingers: opts.fingers }).info.autoShift;
-    sheet = mod.toSky(job.raw.notes, { fingers: opts.fingers, quantize: opts.quantize, transpose: auto + opts.nudge, simplify: opts.simplify, instrument: job.inst });
+    sheet = mod.toSky(job.raw.notes, { fingers: opts.fingers, quantize: opts.quantize, transpose: auto + opts.nudge, simplify: opts.simplify, hand: opts.hand, instrument: job.inst });
   }
   // read as someone playing in Sky; sure: the visitor says so, whatever it sounds like
   async function readSky(sure) {
@@ -198,7 +201,9 @@
     if (d.trG) { if (!busy) gateAct(d.trG); return; }
     if (!job || !job.raw) return;
     if (d.trSource) { const name = ($('#tr-name') || {}).value; if (name != null) job.title = name; pickSource(d.trSource); return; }
-    if (d.trFingers !== undefined) opts.fingers = +d.trFingers;
+    // (two keys under the tune take three fingers)
+    if (d.trHand) { if (d.trHand !== opts.hand) { opts.hand = d.trHand; if (opts.hand === 'sky') { opts.before = opts.fingers; opts.fingers = opts.fingers === 1 || opts.fingers === 2 ? 3 : opts.fingers; } else opts.fingers = opts.before ?? opts.fingers; } }
+    else if (d.trFingers !== undefined) opts.fingers = +d.trFingers;
     else if (d.trNudge) opts.nudge = Math.max(-11, Math.min(11, opts.nudge + +d.trNudge));
     else if (d.trQuantize !== undefined) opts.quantize = d.trQuantize === '1';
     else if (d.trSimple !== undefined) opts.simplify = +d.trSimple;

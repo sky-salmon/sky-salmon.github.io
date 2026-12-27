@@ -11,6 +11,7 @@
  * rest is placed under it. Finger counts are layers: 1 = the tune, 2 = + the bass, 3 and up = + the accompaniment. */
 import { strikes, chance } from './transcribe-notes.js';
 import { readSky } from './transcribe-sky.js';
+import { findChords, accompany } from './transcribe-chords.js';
 
 export const SR = 22050;
 export const SKY_MIDI = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84];
@@ -249,13 +250,12 @@ function underKey(m, natural, ceiling, bass) {
 // counts more (under E3 it masks more). So the same song keeps more of its accompaniment on a glockenspiel than
 // on a violin. `instrument` = { ring, base } (base = the instrument's lowest key, MIDI); a piano when not given.
 export const ARRANGE = { budget: { 1: 3, 2: 2.2 }, beats: { 1: 0.5, 2: 1 }, ring: 0.66, bass: 3, bassRoom: 1, withTune: 1.3, repeat: 1, line: 1, busy: 4 };
-function arrange(items, level, inst = {}) {
-  const tune = items.filter(it => it.pr === 0);
-  // notes inside the tune's own run — a fast figure that dips under it and comes back (E5 A4 G4 A4 E5) — are its line,
-  // not accompaniment, though the tune finder keeps only the top: struck between two tune notes under a second
-  // apart, at most a sixth under both, in the right hand's register (from C4), and moving by step (two semitones at
-  // most) to the note before or after it in the run — a filler that leaps between tune notes (F5 A♭4 E♭5) is not.
-  // They stay, like the tune.
+// notes inside the tune's own run — a fast figure that dips under it and comes back (E5 A4 G4 A4 E5) — are its line,
+// not accompaniment, though the tune finder keeps only the top: struck between two tune notes under a second
+// apart, at most a sixth under both, in the right hand's register (from C4), and moving by step (two semitones at
+// most) to the note before or after it in the run — a filler that leaps between tune notes (F5 A♭4 E♭5) is not.
+// They stay, like the tune.
+function runNotes(items, tune) {
   const inLine = it => {
     const m = it.n.midi; if (m < 60) return false;
     let j = 0; while (j < tune.length && tune[j].t <= it.t + 0.07) j++;
@@ -263,12 +263,16 @@ function arrange(items, level, inst = {}) {
     return !!(a && b && it.t - a.t > 0.07 && b.t - a.t <= ARRANGE.line && m >= Math.min(a.n.midi, b.n.midi) - 9);
   };
   const cand = items.filter(it => it.pr > 0 && inLine(it)), run = tune.concat(cand).sort((a, b) => a.t - b.t);
-  const line = cand.filter(it => {
+  return cand.filter(it => {
     const i = run.indexOf(it); let p = i - 1, q = i + 1;
     while (p >= 0 && it.t - run[p].t <= 0.07) p--;
     while (q < run.length && run[q].t - it.t <= 0.07) q++;
     return [run[p], run[q]].some(o => o && Math.abs(o.n.midi - it.n.midi) <= 2);
   });
+}
+function arrange(items, level, inst = {}) {
+  const tune = items.filter(it => it.pr === 0);
+  const line = runNotes(items, tune);
   const rest = items.filter(it => it.pr > 0 && !line.includes(it));
   if (!rest.length) return tune.concat(line);
   // the beat: its length from all the onsets, where it falls from the tune and the bass (weighted by how firmly
@@ -385,7 +389,14 @@ export function toSky(notesIn, opts = {}) {
     items.push({ t: n.t, x, pr: r === 'bass' ? 1 : 2, n }); stats[r]++;
   });
   items.sort((a, b) => a.t - b.t || a.pr - b.pr || b.x - a.x);
-  if (opts.simplify && fingers !== 1) {
+  if (opts.hand === 'sky' && fingers !== 1) {
+    // a new left hand, the way people arrange for Sky; the tune and its own runs stay
+    const tune = items.filter(it => it.pr === 0), stay = tune.concat(runNotes(items, tune)), kept = new Set(stay.map(it => it.n)), chords = findChords(notes, i => role[i] === 'tune');
+    const left = notes.map((n, i) => ({ t: n.t, midi: n.midi, amp: n.amp, bass: role[i] === 'bass' })).filter((_, i) => !kept.has(notes[i]));
+    const hand = accompany({ tune: stay.slice().sort((a, b) => a.t - b.t), left, chords, shift, beat: beatOf(notes.map(n => n.t)), ring: (opts.instrument || {}).ring, level: opts.simplify || 0 });
+    items.length = 0; stay.forEach(it => items.push(it)); hand.forEach(h => items.push({ t: h.t, x: h.x, pr: h.bass ? 1 : 2, n: h }));
+    items.sort((a, b) => a.t - b.t || a.pr - b.pr || b.x - a.x); stats.bass = hand.filter(h => h.bass).length; stats.acc = items.length - stats.tune - stats.bass; stats.dropped = 0;
+  } else if (opts.simplify && fingers !== 1) {
     const kept = new Set(arrange(items, opts.simplify, opts.instrument));
     for (let j = items.length - 1; j >= 0; j--) if (!kept.has(items[j])) { const it = items[j]; stats[it.pr === 1 ? 'bass' : 'acc']--; stats.thinned++; mark(it.n, 'simplified'); items.splice(j, 1); }
   }
